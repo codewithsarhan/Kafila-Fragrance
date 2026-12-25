@@ -1,0 +1,39 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+.env
+.env.local
+.env.*.local
+node_modules/
+dist/
+dist-ssr/
+.vercel/
+*.local
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Extra env variants (keep .env.example tracked if you have one)
+.env.*
+!.env.example
+
+# Firebase CLI cache & debug logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
