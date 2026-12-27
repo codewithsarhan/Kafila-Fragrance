@@ -15,14 +15,15 @@ export function StoreSettingsProvider({ children }) {
     let unsubscribe;
     import("../services/settingsService").then(({ subscribeStoreSettings }) => {
       if (active) {
-        unsubscribe = subscribeStoreSettings((nextSettings) => {
-          setSettings(nextSettings);
-          setError("");
-          setLoading(false);
-        }, (subscriptionError) => {
-          setError(subscriptionError.message);
-          setLoading(false);
-        });
+         unsubscribe = subscribeStoreSettings((nextSettings) => {
+           setSettings(nextSettings);
+           setError("");
+           setLoading(false);
+         }, (subscriptionError) => {
+           setSettings(defaultStoreSettings);
+           setError("");
+           setLoading(false);
+         });
       }
     }).catch((settingsError) => {
       if (active) {

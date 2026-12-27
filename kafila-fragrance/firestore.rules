@@ -60,7 +60,19 @@ service cloud.firestore {
         || (collectionName == 'activityLogs' && isActiveMember(storeId));
     }
 
-    function canUpdateRecords(storeId, collectionName) {
+    function isStorefrontCustomerOrderCreate() {
+      return signedIn()
+        && request.resource.data.source == 'storefront'
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.locked == false
+        && request.resource.data.paidAmount == 0
+        && request.resource.data.totalAmount is number
+        && request.resource.data.totalAmount > 0
+        && request.resource.data.remainingBalance == request.resource.data.totalAmount
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0;
+    }
       return isOwner(storeId)
         || (collectionName in ['products', 'categories']
           && hasRole(storeId, ['Manager', 'Inventory Staff']))
@@ -92,7 +104,7 @@ service cloud.firestore {
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0;
-      allow get: if isOwner(storeId) || isActiveMember(storeId);
+      allow get: if true;
       allow list: if signedIn() && resource.data.ownerUid == request.auth.uid;
       allow update: if (
           isOwner(storeId)
@@ -123,10 +135,13 @@ service cloud.firestore {
       }
 
        match /orders/{orderId} {
-         allow read: if canReadRecords(storeId, 'orders');
+         allow read: if canReadRecords(storeId, 'orders')
+           || (signedIn() && resource.data.customerUid == request.auth.uid)
+           || (resource.data.source == 'storefront' && resource.data.receiptNo is string);
          allow create: if (isOwner(storeId) || hasRole(storeId, ['Manager', 'Sales Staff']))
            && request.resource.data.status == 'pending'
-           && request.resource.data.locked == false;
+           && request.resource.data.locked == false
+           || isStorefrontCustomerOrderCreate();
          allow update: if (
              (isOwner(storeId) || hasRole(storeId, ['Manager']))
              && resource.data.status == 'pending'
@@ -155,7 +170,19 @@ service cloud.firestore {
          allow delete: if false;
        }
 
-      match /inventoryMovements/{movementId} {
+       match /products/{productId} {
+         allow read: if (resource.data.get('archived', false) != true
+           && resource.data.get('status', 'active') != 'archived'
+           && resource.data.get('status', 'active') != 'inactive')
+           || canReadRecords(storeId, 'products');
+         allow create, update: if isOwner(storeId) || hasRole(storeId, ['Manager', 'Inventory Staff'])
+           || (signedIn()
+             && request.resource.data.reservedQty is number
+             && request.resource.data.reservedQty > resource.data.get('reservedQty', 0)
+             && request.resource.data.reservedQty <= resource.data.stockQty
+             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedQty', 'updatedAt']));
+         allow delete: if false;
+       }
         allow read: if canReadRecords(storeId, 'inventoryMovements');
         allow create: if canCreateRecords(storeId, 'inventoryMovements')
           && request.resource.data.productId is string
@@ -199,24 +226,27 @@ service cloud.firestore {
         allow read: if collectionName != 'orders'
           && collectionName != 'receipts'
           && collectionName != 'inventoryMovements'
-          && collectionName != 'members'
-          && collectionName != 'customers'
-          && collectionName != 'notifications'
-          && canReadRecords(storeId, collectionName);
+           && collectionName != 'members'
+           && collectionName != 'products'
+           && collectionName != 'customers'
+           && collectionName != 'notifications'
+           && canReadRecords(storeId, collectionName);
         allow create: if collectionName != 'orders'
           && collectionName != 'receipts'
           && collectionName != 'inventoryMovements'
-          && collectionName != 'members'
-          && collectionName != 'customers'
-          && collectionName != 'notifications'
-          && canCreateRecords(storeId, collectionName);
+           && collectionName != 'members'
+           && collectionName != 'products'
+           && collectionName != 'customers'
+           && collectionName != 'notifications'
+           && canCreateRecords(storeId, collectionName);
         allow update: if collectionName != 'orders'
           && collectionName != 'receipts'
           && collectionName != 'inventoryMovements'
-          && collectionName != 'members'
-          && collectionName != 'customers'
-          && collectionName != 'notifications'
-          && canUpdateRecords(storeId, collectionName);
+           && collectionName != 'members'
+           && collectionName != 'products'
+           && collectionName != 'customers'
+           && collectionName != 'notifications'
+           && canUpdateRecords(storeId, collectionName);
         allow delete: if false;
       }
     }

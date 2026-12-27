@@ -21,31 +21,36 @@ export function CartProvider({ children }) {
   }
 
   function addToCart(product, quantity = 1) {
-    if (!product?.id || !product.inStock) return;
+    if (!product?.id) return false;
+    const availableQty = Math.max(0, Number(product.availableQty ?? (product.inStock ? 99 : 0)));
+    if (availableQty <= 0) return false;
     const existing = items.find((item) => item.id === product.id);
-    commit(existing
-      ? items.map((item) => item.id === product.id
-        ? { ...item, name: product.name, size: product.size || "", ...getProductPricing(product), taxPercent: product.taxPercent ?? null, imageUrl: product.imageUrl || "", quantity: Math.min(99, item.quantity + quantity) }
-        : item)
-      : [...items, {
-        id: product.id,
-        name: product.name,
-        size: product.size || "",
-        ...getProductPricing(product),
-        taxPercent: product.taxPercent ?? null,
-        imageUrl: product.imageUrl || "",
-        quantity: Math.max(1, Math.min(99, quantity)),
-      }]);
+    const currentQty = existing ? existing.quantity : 0;
+    const nextQty = Math.min(availableQty, currentQty + Math.max(1, quantity));
+    if (nextQty === currentQty) return false;
+    const cartItem = {
+      id: product.id,
+      name: product.name,
+      size: product.sizeMl ? `${product.sizeMl} ml` : product.size || "",
+      price: Number(product.price || 0),
+      unitPrice: Number(product.price || 0),
+      imageUrl: product.imageUrl || "",
+      availableQty,
+      quantity: nextQty,
+    };
+    commit(existing ? items.map((item) => item.id === product.id ? { ...item, ...cartItem } : item) : [...items, cartItem]);
+    return true;
   }
 
   function updateQuantity(id, quantity) {
+    const item = items.find((entry) => entry.id === id);
+    if (!item) return;
+    const availableQty = Math.max(1, Number(item.availableQty || 99));
     if (quantity <= 0) {
-      commit(items.filter((item) => item.id !== id));
+      commit(items.filter((entry) => entry.id !== id));
       return;
     }
-    commit(items.map((item) => item.id === id
-      ? { ...item, quantity: Math.min(99, quantity) }
-      : item));
+    commit(items.map((entry) => entry.id === id ? { ...entry, quantity: Math.min(availableQty, quantity) } : entry));
   }
 
   function removeFromCart(id) {

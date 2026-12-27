@@ -5,9 +5,20 @@ import { defaultStoreSettings } from "../config/brand";
 export const defaultSettings = defaultStoreSettings;
 
 export function subscribeStoreSettings(callback, onError = console.error) {
-  return onSnapshot(doc(getDatabase(), "settings", "store"), (snapshot) => {
-    callback({ ...defaultSettings, ...(snapshot.exists() ? snapshot.data() : {}) });
-  }, onError);
+  try {
+    return onSnapshot(doc(getDatabase(), "settings", "store"), (snapshot) => {
+      callback({ ...defaultSettings, ...(snapshot.exists() ? snapshot.data() : {}) });
+    }, (subscriptionError) => {
+      if (subscriptionError?.code === "permission-denied" || /permission/i.test(subscriptionError?.message || "")) {
+        callback({ ...defaultSettings });
+        return;
+      }
+      onError(subscriptionError);
+    });
+  } catch (error) {
+    callback({ ...defaultSettings });
+    return () => {};
+  }
 }
 
 export function saveStoreSettings(settings) {
