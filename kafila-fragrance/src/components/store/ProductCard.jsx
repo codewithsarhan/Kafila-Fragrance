@@ -1,37 +1,85 @@
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
+import { ShoppingBag, Star } from "lucide-react";
+import { optimizeCloudinaryUrl } from "../../lib/cloudinary";
+import { formatPKR } from "../../lib/format";
 import { useCart } from "../../context/CartContext";
 import { useToast } from "../common/Toast";
-import { formatCurrency } from "../../utils/formatCurrency";
-import { optimizeCloudinaryUrl } from "../../lib/cloudinary";
 
-export default function ProductCard({ product, index = 0 }) {
-  const { addToCart, getItem } = useCart();
+export default function ProductCard({ product, rating = { avg: 0, count: 0 } }) {
+  const { addToCart } = useCart();
   const toast = useToast();
-  const imageUrl = optimizeCloudinaryUrl(product.imageUrl, 480);
-  const availableQty = Number(product.availableQty || 0);
-  const stockLabel = availableQty <= 0 ? "Out of Stock" : availableQty <= 5 ? "Low Stock" : "In Stock";
+  const stockQty = Math.max(0, Number(product.stockQty || 0));
+  const inStock = stockQty > 0;
+  const imgUrl = product.imageUrl ? optimizeCloudinaryUrl(product.imageUrl, 480) : "";
 
-  function handleAdd() {
+  function handleAdd(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!inStock) return;
     const added = addToCart(product, 1);
-    if (added) toast("Added to your cart.");
-    else toast("Stock limit reached.");
+    if (added) toast(`${product.name} added to cart.`);
   }
 
   return (
-    <motion.article className="product-card" initial={{ opacity: 0, y: 22 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.2 }} transition={{ duration: 0.5, delay: index * 0.07 }}>
-      <Link to={`/product/${product.id}`} className="product-image-wrap">
-        {imageUrl && <img src={imageUrl} alt={product.name} loading="lazy" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />}
-        <span className={`stock-tag ${availableQty <= 0 ? "out" : availableQty <= 5 ? "low" : "in"}`}>{stockLabel}</span>
+    <article className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#141418] transition duration-200 hover:-translate-y-0.5 hover:border-[#C8A24A]/45">
+      <Link to={`/product/${product.id}`} className="relative block aspect-square w-full overflow-hidden bg-[#0B0B0D]">
+        {imgUrl ? (
+          <img
+            src={imgUrl}
+            alt={product.name}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center font-serif-luxury text-5xl text-[#C8A24A]/40">
+            K
+          </div>
+        )}
+        <span
+          className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm ${
+            inStock
+              ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
+              : "bg-red-500/20 text-red-300 ring-1 ring-red-400/30"
+          }`}
+        >
+          {inStock ? "In stock" : "Out of stock"}
+        </span>
       </Link>
-      <div className="product-card-body">
-        <div className="product-card-meta"><span>{product.brand || product.category || "Product"}</span><span>{product.sizeMl ? `${product.sizeMl} ml` : product.sku}</span></div>
-        <Link to={`/product/${product.id}`} className="product-card-title">{product.name}</Link>
-        <div className="product-card-bottom">
-          <strong>{formatCurrency(product.price, "PKR")}</strong>
-          <button type="button" className="quick-add" disabled={availableQty <= 0} aria-label={`Add ${product.name} to cart`} onClick={handleAdd}>{availableQty > 0 ? "Add to Cart" : "Out of Stock"}</button>
+
+      <div className="flex flex-1 flex-col gap-2 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <Link to={`/product/${product.id}`} className="min-w-0 flex-1">
+            <h3 className="truncate font-serif-luxury text-base font-semibold text-[#F7F4EE] transition group-hover:text-[#DFBC68]">
+              {product.name}
+            </h3>
+          </Link>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <strong className="text-base font-bold text-[#C8A24A]">{formatPKR(product.price)}</strong>
+          <span className="inline-flex items-center gap-1 text-xs text-[#A8A29A]">
+            <Star className={`h-3.5 w-3.5 ${rating.count > 0 ? "fill-[#C8A24A] text-[#C8A24A]" : "text-[#6B665F]"}`} />
+            {rating.count > 0 ? `${rating.avg.toFixed(1)} (${rating.count})` : "New"}
+          </span>
+        </div>
+
+        <p className="clamp-2 min-h-[2.4rem] text-xs leading-relaxed text-[#A8A29A]">
+          {product.description || "Signature Kafila fragrance crafted for a lasting impression."}
+        </p>
+
+        <div className="mt-auto flex items-center gap-2 pt-2">
+          <button
+            type="button"
+            disabled={!inStock}
+            onClick={handleAdd}
+            className="btn-gold w-full py-2 text-xs"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            {inStock ? "Add to Cart" : "Out of stock"}
+          </button>
         </div>
       </div>
-    </motion.article>
+    </article>
   );
 }

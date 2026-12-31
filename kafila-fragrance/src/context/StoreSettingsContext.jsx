@@ -1,44 +1,30 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { hasFirebaseConfig } from "../config/env";
 import { defaultStoreSettings } from "../config/brand";
+import { subscribeSettings } from "../lib/storefrontData";
 
 const StoreSettingsContext = createContext(null);
 
 export function StoreSettingsProvider({ children }) {
   const [settings, setSettings] = useState(defaultStoreSettings);
   const [loading, setLoading] = useState(hasFirebaseConfig);
-  const [error, setError] = useState(hasFirebaseConfig ? "" : "Firebase is not configured. Add the required VITE_FIREBASE_* values.");
 
   useEffect(() => {
     if (!hasFirebaseConfig) return undefined;
-    let active = true;
-    let unsubscribe;
-    import("../services/settingsService").then(({ subscribeStoreSettings }) => {
-      if (active) {
-         unsubscribe = subscribeStoreSettings((nextSettings) => {
-           setSettings(nextSettings);
-           setError("");
-           setLoading(false);
-         }, (subscriptionError) => {
-           setSettings(defaultStoreSettings);
-           setError("");
-           setLoading(false);
-         });
-      }
-    }).catch((settingsError) => {
-      if (active) {
-        setError(settingsError.message);
+    return subscribeSettings(
+      (nextSettings) => {
+        setSettings(nextSettings);
         setLoading(false);
-      }
-    });
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
+      },
+      () => {
+        setSettings(defaultStoreSettings);
+        setLoading(false);
+      },
+    );
   }, []);
 
   return (
-    <StoreSettingsContext.Provider value={{ settings, loading, error }}>
+    <StoreSettingsContext.Provider value={{ settings, loading }}>
       {children}
     </StoreSettingsContext.Provider>
   );

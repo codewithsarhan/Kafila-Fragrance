@@ -15,7 +15,7 @@ export function subscribeStoreSettings(callback, onError = console.error) {
       }
       onError(subscriptionError);
     });
-  } catch (error) {
+  } catch {
     callback({ ...defaultSettings });
     return () => {};
   }

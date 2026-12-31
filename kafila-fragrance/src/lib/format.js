@@ -1,43 +1,41 @@
-export function roundMoney(value) {
+export function formatPKR(value = 0) {
   const amount = Number(value);
-  if (!Number.isFinite(amount)) return 0;
-  return Math.round((amount + Math.sign(amount) * Number.EPSILON) * 100) / 100;
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  return `Rs. ${safe.toLocaleString("en-PK")}`;
 }
 
-export function multiplyMoney(unitPrice, quantity) {
-  return roundMoney(roundMoney(unitPrice) * Number(quantity));
+export function formatCurrency(value = 0) {
+  return formatPKR(value);
 }
 
-export function sumMoney(values) {
-  return roundMoney(values.reduce((sum, value) => sum + roundMoney(value), 0));
+export function formatNumber(value = 0) {
+  const amount = Number(value);
+  return (Number.isFinite(amount) ? amount : 0).toLocaleString("en-PK");
 }
 
-export function formatPKR(value) {
-  return new Intl.NumberFormat("en-PK", {
-    style: "currency",
-    currency: "PKR",
-    currencyDisplay: "code",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(roundMoney(value));
+export function formatCustomerCode(uid = "") {
+  const clean = String(uid || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (!clean) return "";
+  let hash = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return `KF-CUST-${hash.toString(36).toUpperCase().padStart(6, "0").slice(-6)}`;
 }
 
-export function formatCurrency(value, currency = "USD") {
-  const normalizedCurrency = /^[A-Z]{3}$/.test(currency) ? currency : "USD";
-  return new Intl.NumberFormat("en", {
-    style: "currency",
-    currency: normalizedCurrency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(roundMoney(value));
+export function generateOrderCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return `KF-${Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")}`;
 }
 
-export function formatNumber(value) {
-  return new Intl.NumberFormat("en-PK", { maximumFractionDigits: 2 }).format(Number(value) || 0);
-}
-
-export function formatCompactNumber(value) {
-  return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(Number(value) || 0);
+export function normalizeWhatsAppNumber(phone = "") {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0")) return `92${digits.slice(1)}`;
+  if (digits.startsWith("92")) return digits;
+  return digits;
 }
 
 export function asDate(value) {
@@ -49,15 +47,9 @@ export function asDate(value) {
 
 export function formatDate(value) {
   const date = asDate(value);
-  return date ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(date) : "Just now";
-}
-
-export function formatCustomerCode(seed = "") {
-  const clean = String(seed || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-  if (!clean) return "";
-  let hash = 0;
-  for (let i = 0; i < clean.length; i += 1) {
-    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
-  }
-  return `KF-CUST-${hash.toString(36).toUpperCase().padStart(6, "0").slice(-6)}`;
+  if (!date) return "Just now";
+  return new Intl.DateTimeFormat("en-PK", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }

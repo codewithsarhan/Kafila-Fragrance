@@ -1,85 +1,139 @@
 import { Link } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
-import { Minus, Plus, Trash2, X } from "lucide-react";
+import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { useCart } from "../../context/CartContext";
 import { useStoreSettings } from "../../context/StoreSettingsContext";
-import { formatCurrency } from "../../utils/formatCurrency";
-import { getCartTotals } from "../../utils/pricing";
-import { getProductImageUrl } from "../../utils/productImage";
+import { formatPKR } from "../../lib/format";
+import { optimizeCloudinaryUrl } from "../../lib/cloudinary";
 
 export default function CartDrawer({ open, onClose }) {
-  const { items, updateQuantity, removeFromCart } = useCart();
-  const { settings, loading: settingsLoading, error: settingsError } = useStoreSettings();
-  const liveTotals = getCartTotals(items, 0, settings.taxPercent);
-  const deliveryCharge = settings.freeDeliveryMinOrder > 0 && liveTotals.subtotal >= settings.freeDeliveryMinOrder
-    ? 0
-    : Number(settings.deliveryCharge) || 0;
-  const totals = getCartTotals(items, deliveryCharge, settings.taxPercent);
+  const { items, subtotal, updateQuantity, removeFromCart } = useCart();
+  const { settings } = useStoreSettings();
+  const freeFrom = Number(settings.freeDeliveryMinOrder || 0);
+  const deliveryCharge = freeFrom > 0 && subtotal >= freeFrom ? 0 : Number(settings.deliveryCharge || 0);
+  const total = subtotal + deliveryCharge;
+
+  if (!open) return null;
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="drawer-layer"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-        >
-          <motion.aside
-            className="cart-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cart-title"
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ duration: 0.32, ease: [0.2, 0.7, 0.25, 1] }}
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <aside
+        className="flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#141418] text-[#F7F4EE] shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Shopping cart"
+      >
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#C8A24A]">Your Bag</p>
+            <h2 className="font-serif-luxury text-xl font-semibold">Cart ({items.length})</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-[#A8A29A] transition hover:text-[#F7F4EE]"
+            aria-label="Close cart"
           >
-            <div className="drawer-heading">
-              <div><p className="eyebrow">YOUR SELECTION</p><h2 id="cart-title">Shopping bag <span>({items.length})</span></h2></div>
-              <button className="close-button" onClick={onClose} aria-label="Close shopping bag"><X size={18} /></button>
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {items.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+              <ShoppingBag className="h-10 w-10 text-[#C8A24A]/50" />
+              <p className="font-serif-luxury text-lg text-[#F7F4EE]">Your cart is empty</p>
+              <p className="text-sm text-[#A8A29A]">Discover a signature fragrance from our collection.</p>
+              <Link to="/shop" onClick={onClose} className="btn-outline-luxury mt-2">
+                Explore Shop
+              </Link>
             </div>
-            <div className="cart-lines">
-              {!items.length && <div className="empty-state"><h3>Your bag is waiting</h3><p>Discover a fragrance that feels like you.</p><Link className="button button-outline" to="/shop" onClick={onClose}>Explore fragrances</Link></div>}
-              {totals.lines.map((item) => (
-                <div className="cart-line" key={item.id}>
-                  <div className="cart-thumb">{getProductImageUrl(item) && <img src={getProductImageUrl(item)} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />}</div>
-                  <div className="cart-line-info">
-                    <strong>{item.name}</strong><small>{item.size}</small>
-                    <div className="quantity-control">
-                      <button aria-label={`Remove one ${item.name}`} onClick={() => updateQuantity(item.id, item.quantity - 1)}><Minus size={12} /></button>
-                      <span>{item.quantity}</span>
-                      <button aria-label={`Add one ${item.name}`} onClick={() => updateQuantity(item.id, item.quantity + 1)}><Plus size={12} /></button>
+          ) : (
+            <ul className="space-y-3">
+              {items.map((item) => {
+                const imgUrl = item.imageUrl ? optimizeCloudinaryUrl(item.imageUrl, 160) : "";
+                return (
+                  <li key={item.id} className="flex gap-3 rounded-xl border border-white/10 bg-[#0B0B0D] p-3">
+                    <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-[#1C1C22]">
+                      {imgUrl ? (
+                        <img src={imgUrl} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center font-serif-luxury text-2xl text-[#C8A24A]/40">K</div>
+                      )}
                     </div>
-                  </div>
-                  <div className="cart-line-price">                                    <strong>{item.discountAmount > 0 && <del>{formatCurrency(item.price * item.quantity)}</del>}{formatCurrency(item.unitPrice * item.quantity)}<small className="price-tax-note">Tax {item.taxPercent}% · Save {formatCurrency(item.discountAmount * item.quantity)}</small></strong><button className="text-button" onClick={() => removeFromCart(item.id)}><Trash2 size={12} /> Remove</button></div>
-                </div>
-              ))}
-            </div>
-            {items.length > 0 && (
-              <div className="cart-summary">
-                <div><span>Subtotal after discounts</span><strong>{formatCurrency(totals.subtotal)}</strong></div>
-                <div><span>Delivery</span><strong>{settingsLoading ? "Calculating..." : deliveryCharge === 0 ? "Complimentary" : formatCurrency(deliveryCharge)}</strong></div>
-                <div><span>Product taxes</span><strong>{settingsLoading ? "Calculating..." : formatCurrency(totals.taxAmount)}</strong></div>
-                {settings.freeDeliveryMinOrder > 0 && totals.subtotal < settings.freeDeliveryMinOrder && <p className="shipping-hint">Free delivery on orders over {formatCurrency(settings.freeDeliveryMinOrder)}.</p>}
-                <div className="summary-total"><span>Total</span><strong>{settingsLoading ? "Calculating..." : formatCurrency(totals.total)}</strong></div>
-                {settingsError && <p className="inline-notice error-notice" role="alert">Checkout totals are unavailable: {settingsError}</p>}
-                <Link
-                  className={`button button-gold button-full shimmer-button ${settingsLoading || settingsError ? "is-disabled" : ""}`}
-                  aria-disabled={settingsLoading || Boolean(settingsError)}
-                  to="/checkout"
-                  onClick={(event) => { if (settingsLoading || settingsError) event.preventDefault(); else onClose(); }}
-                >
-                  Continue to checkout <span>→</span>
-                </Link>
-                <small className="secure-note">Thoughtfully packed, delivered with care.</small>
+                    <div className="flex min-w-0 flex-1 flex-col justify-between">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link to={`/product/${item.id}`} onClick={onClose} className="truncate text-sm font-semibold text-[#F7F4EE] hover:text-[#DFBC68]">
+                          {item.name}
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => removeFromCart(item.id)}
+                          className="text-[#6B665F] transition hover:text-red-400"
+                          aria-label={`Remove ${item.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-2">
+                        <div className="inline-flex items-center rounded-lg border border-white/10 bg-[#141418]">
+                          <button
+                            type="button"
+                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                            className="px-2 py-1 text-[#A8A29A] hover:text-[#F7F4EE]"
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="min-w-7 text-center text-xs font-semibold">{item.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                            className="px-2 py-1 text-[#A8A29A] hover:text-[#F7F4EE]"
+                            aria-label="Increase quantity"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <strong className="text-sm font-bold text-[#C8A24A]">
+                          {formatPKR(item.price * item.quantity)}
+                        </strong>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {items.length > 0 && (
+          <div className="border-t border-white/10 bg-[#0B0B0D] px-5 py-4">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-[#A8A29A]">
+                <span>Subtotal</span>
+                <span>{formatPKR(subtotal)}</span>
               </div>
-            )}
-          </motion.aside>
-        </motion.div>
-      )}
-    </AnimatePresence>
+              <div className="flex justify-between text-[#A8A29A]">
+                <span>Delivery</span>
+                <span>{deliveryCharge === 0 ? "Free" : formatPKR(deliveryCharge)}</span>
+              </div>
+              <div className="flex justify-between border-t border-white/10 pt-2 text-base font-bold text-[#F7F4EE]">
+                <span>Total</span>
+                <span className="text-[#C8A24A]">{formatPKR(total)}</span>
+              </div>
+            </div>
+            <Link to="/checkout" onClick={onClose} className="btn-gold mt-4 w-full py-3">
+              Proceed to Checkout
+            </Link>
+          </div>
+        )}
+      </aside>
+    </div>
   );
 }

@@ -1,59 +1,121 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
+import { Check, Copy, Package, Save } from "lucide-react";
 import Loader from "../../components/common/Loader";
 import { useAuth } from "../../context/AuthContext";
-import { isAdminUser } from "../../config/env";
-import { getCustomerProfile, updateCustomerProfile } from "../../firebase/firestore";
-import { subscribeCustomerOrders } from "../../services/orderService";
-import { formatCurrency } from "../../utils/formatCurrency";
-
-const emptyProfile = { name: "", phone: "", city: "", address: "" };
+import { ensureUserProfile, getUserProfile } from "../../lib/storefrontData";
+import { formatCustomerCode } from "../../lib/format";
+import { useToast } from "../../components/common/Toast";
 
 export default function CustomerAccount() {
   const { user, loading: authLoading } = useAuth();
-  const [profile, setProfile] = useState(emptyProfile);
-  const [orders, setOrders] = useState([]);
+  const toast = useToast();
+  const [form, setForm] = useState({ name: "", phone: "", city: "", address: "" });
+  const [customerCode, setCustomerCode] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!user || isAdminUser(user)) return undefined;
+    if (!user) return undefined;
     let active = true;
-    getCustomerProfile(user.uid).then((savedProfile) => {
-      if (!active) return;
-      setProfile({ ...emptyProfile, name: savedProfile?.name || user.displayName || "", phone: savedProfile?.phone || "", city: savedProfile?.city || "", address: savedProfile?.address || "" });
-      setLoading(false);
-    }).catch((loadError) => {
-      if (!active) return;
-      setError(loadError.message);
-      setLoading(false);
-    });
-    const unsubscribe = subscribeCustomerOrders(user.uid, setOrders, (subscriptionError) => setError(subscriptionError.message));
-    return () => { active = false; unsubscribe(); };
+    const fallbackCode = formatCustomerCode(user.uid);
+    getUserProfile(user.uid)
+      .then((profile) => {
+        if (!active) return;
+        setCustomerCode(profile?.customerCode || fallbackCode);
+        setForm({
+          name: profile?.name || user.displayName || "",
+          phone: profile?.phone || "",
+          city: profile?.city || "",
+          address: profile?.address || "",
+        });
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+    return () => { active = false; };
   }, [user]);
 
-  if (authLoading) return <main className="page-main"><Loader label="Checking your account" /></main>;
-  if (!user || isAdminUser(user)) return <Navigate to="/auth?next=/account" replace />;
+  if (authLoading) return <Loader label="Checking your account…" />;
+  if (!user) return <Navigate to="/auth?next=/account" replace />;
+  const displayCode = customerCode || formatCustomerCode(user.uid);
 
-  async function save(event) {
+  async function handleSave(event) {
     event.preventDefault();
     setSaving(true);
-    setError("");
-    setNotice("");
     try {
-      await updateCustomerProfile(user.uid, profile, user.email || "");
-      setNotice("Your delivery details have been saved.");
-    } catch (saveError) {
-      setError(saveError.message);
+      const updated = await ensureUserProfile(user, form);
+      if (updated?.customerCode) setCustomerCode(updated.customerCode);
+      toast("Account details saved.");
+    } catch (err) {
+      toast(err.message || "Could not save profile.", "error");
     } finally {
       setSaving(false);
     }
   }
 
-  return <main className="page-main"><section className="page-hero"><div className="container"><p className="eyebrow">YOUR KAFILA ACCOUNT</p><h1>Your details, <em>your orders.</em></h1><p>Keep delivery information close and follow your Kafila orders.</p></div></section><section className="container account-layout">
-    {loading ? <Loader label="Loading your account" /> : <><form className="form-card" onSubmit={save}><div className="form-heading"><p className="eyebrow">DELIVERY PROFILE</p><h2>Saved address</h2></div><div className="form-grid"><label className="field-label field-full">Full name<input required value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} /></label><label className="field-label">Pakistani phone<input required type="tel" pattern="03[0-9]{9}" placeholder="03XXXXXXXXX" value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} /></label><label className="field-label">City<input required value={profile.city} onChange={(event) => setProfile({ ...profile, city: event.target.value })} /></label><label className="field-label field-full">Street address<textarea required rows="3" value={profile.address} onChange={(event) => setProfile({ ...profile, address: event.target.value })} /></label></div>{error && <p className="inline-notice error-notice" role="alert">{error}</p>}{notice && <p className="inline-notice">{notice}</p>}<button className="button button-gold" disabled={saving}>{saving ? "Saving..." : "Save delivery details"}</button></form>
-      <section className="account-orders"><div className="form-heading"><p className="eyebrow">YOUR PURCHASES</p><h2>Order history</h2></div>{orders.length ? orders.map((order) => <article className="account-order" key={order.id}><div><strong>{order.trackingId}</strong><span className={`status-pill status-${order.status?.toLowerCase()}`}>{order.status || "Pending"}</span><small>{order.createdAt?.toDate ? order.createdAt.toDate().toLocaleDateString() : "Recently placed"}</small></div><div><strong>{formatCurrency(order.total)}</strong><Link to={`/track-order?id=${order.trackingId}`}>Track order →</Link></div></article>) : <div className="empty-collection"><h3>No orders yet.</h3><p>Your order tracking numbers will appear here.</p><Link className="button button-outline" to="/shop">Browse fragrances</Link></div>}</section></>}
-  </section></main>;
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(displayCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast("Select and copy your Customer ID manually.", "error");
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">Customer Profile</p>
+          <h1 className="mt-1 font-serif-luxury text-4xl font-semibold text-[#F7F4EE]">My Account</h1>
+        </div>
+        <Link to="/orders" className="btn-outline-luxury">
+          <Package className="h-4 w-4" /> My Orders
+        </Link>
+      </div>
+
+      <div className="gold-card mb-6 flex flex-wrap items-center justify-between gap-4 p-5">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#A8A29A]">Your Unique Customer ID</p>
+          <p className="mt-1 font-mono text-lg font-bold tracking-wider text-[#DFBC68]">{displayCode}</p>
+          <p className="mt-1 text-xs text-[#6B665F]">{user.email}</p>
+        </div>
+        <button type="button" onClick={copyCode} className="btn-outline-luxury px-4 py-2 text-xs">
+          {copied ? <><Check className="h-3.5 w-3.5 text-emerald-400" /> Copied!</> : <><Copy className="h-3.5 w-3.5" /> Copy ID</>}
+        </button>
+      </div>
+
+      {loading ? (
+        <Loader label="Loading profile…" />
+      ) : (
+        <form onSubmit={handleSave} className="gold-card space-y-4 p-6">
+          <h2 className="font-serif-luxury text-xl font-semibold text-[#F7F4EE]">Saved Delivery Details</h2>
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>Full Name</span>
+            <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="luxury-input" />
+          </label>
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>Phone Number</span>
+            <input required type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="03XXXXXXXXX" className="luxury-input" />
+          </label>
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>City</span>
+            <input required value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="e.g. Lahore, Karachi, Islamabad" className="luxury-input" />
+          </label>
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>Full Delivery Address</span>
+            <textarea required rows={3} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="House, street, sector / area" className="luxury-input" />
+          </label>
+          <button type="submit" disabled={saving} className="btn-gold">
+            <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save Details"}
+          </button>
+        </form>
+      )}
+    </div>
+  );
 }

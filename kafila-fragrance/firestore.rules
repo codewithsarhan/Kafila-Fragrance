@@ -5,250 +5,46 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function storePath(storeId) {
-      return /databases/$(database)/documents/stores/$(storeId);
+    function isAdmin() {
+      return signedIn() && request.auth.uid == 'pE1TovfcoXeSKiClAdpvSqBkrAo1';
     }
 
-    function memberPath(storeId, userId) {
-      return /databases/$(database)/documents/stores/$(storeId)/members/$(userId);
+    match /settings/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
     }
 
-    function isOwner(storeId) {
-      return signedIn()
-        && exists(storePath(storeId))
-        && get(storePath(storeId)).data.ownerUid == request.auth.uid;
-    }
-
-    function isOwnerAfter(storeId) {
-      return signedIn()
-        && getAfter(storePath(storeId)).data.ownerUid == request.auth.uid;
-    }
-
-    function isActiveMember(storeId) {
-      return signedIn()
-        && exists(memberPath(storeId, request.auth.uid))
-        && get(memberPath(storeId, request.auth.uid)).data.active == true;
-    }
-
-    function hasRole(storeId, roles) {
-      return isActiveMember(storeId)
-        && get(memberPath(storeId, request.auth.uid)).data.role in roles;
-    }
-
-    function canReadRecords(storeId, collectionName) {
-      return isOwner(storeId)
-        || (collectionName in ['products', 'categories', 'customers', 'orders', 'inventoryMovements']
-          && hasRole(storeId, ['Manager', 'Sales Staff', 'Inventory Staff', 'Accountant']))
-        || (collectionName in ['suppliers', 'purchases']
-          && hasRole(storeId, ['Manager', 'Inventory Staff', 'Accountant']))
-        || (collectionName in ['payments', 'expenses']
-          && hasRole(storeId, ['Manager', 'Accountant']))
-        || (collectionName == 'receipts'
-          && hasRole(storeId, ['Manager', 'Accountant', 'Sales Staff']))
-        || (collectionName == 'notifications' && isActiveMember(storeId))
-        || (collectionName == 'activityLogs' && hasRole(storeId, ['Manager', 'Accountant']));
-    }
-
-    function canCreateRecords(storeId, collectionName) {
-      return isOwner(storeId)
-        || (collectionName in ['customers', 'orders']
-          && hasRole(storeId, ['Manager', 'Sales Staff']))
-        || (collectionName in ['products', 'categories', 'inventoryMovements', 'purchases', 'suppliers']
-          && hasRole(storeId, ['Manager', 'Inventory Staff']))
-        || (collectionName in ['payments', 'expenses']
-          && hasRole(storeId, ['Manager', 'Accountant']))
-        || (collectionName == 'activityLogs' && isActiveMember(storeId));
-    }
-
-    function isStorefrontCustomerOrderCreate() {
-      return signedIn()
-        && request.resource.data.source == 'storefront'
-        && request.resource.data.customerUid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.locked == false
-        && request.resource.data.paidAmount == 0
-        && request.resource.data.totalAmount is number
-        && request.resource.data.totalAmount > 0
-        && request.resource.data.remainingBalance == request.resource.data.totalAmount
-        && request.resource.data.items is list
-        && request.resource.data.items.size() > 0;
-    }
-      return isOwner(storeId)
-        || (collectionName in ['products', 'categories']
-          && hasRole(storeId, ['Manager', 'Inventory Staff']))
-        || (collectionName == 'customers'
-          && hasRole(storeId, ['Manager', 'Sales Staff', 'Inventory Staff', 'Accountant']))
-        || (collectionName in ['suppliers', 'purchases']
-          && hasRole(storeId, ['Manager', 'Inventory Staff', 'Accountant']))
-        || (collectionName in ['payments', 'expenses']
-          && hasRole(storeId, ['Manager', 'Accountant']))
-        || (collectionName == 'notifications' && isActiveMember(storeId));
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
     }
 
     match /users/{userId} {
-      allow read, create, update: if signedIn() && request.auth.uid == userId;
-      allow delete: if false;
-
-    }
-
-    match /users/{userId}/storeMemberships/{storeId} {
-      allow get, list: if signedIn() && request.auth.uid == userId;
-      allow create, update: if signedIn()
-        && request.resource.data.storeId == storeId
-        && (isOwner(storeId) || isOwnerAfter(storeId));
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
+      allow create, update: if signedIn() && request.auth.uid == userId;
       allow delete: if false;
     }
 
-    match /stores/{storeId} {
+    match /orders/{orderId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.customerUid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0;
-      allow get: if true;
-      allow list: if signedIn() && resource.data.ownerUid == request.auth.uid;
-      allow update: if (
-          isOwner(storeId)
-          && request.resource.data.ownerUid == resource.data.ownerUid
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name', 'nameFont', 'brandColor', 'logoUrl', 'logoPublicId', 'username',
-            'email', 'phone', 'address', 'city', 'country', 'currency', 'category',
-            'description', 'ownerName', 'activePendingOrderId', 'updatedAt'
-          ])
-        )
-        || (
-          hasRole(storeId, ['Manager', 'Sales Staff'])
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activePendingOrderId', 'updatedAt'])
-          && request.resource.data.activePendingOrderId is string
-        );
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isAdmin();
       allow delete: if false;
+    }
 
-      match /members/{memberId} {
-        allow read: if isOwner(storeId) || (signedIn() && request.auth.uid == memberId);
-        allow create, update: if (isOwner(storeId) || isOwnerAfter(storeId))
-          && request.resource.data.uid == memberId
-          && request.resource.data.role in ['Owner', 'Manager', 'Sales Staff', 'Inventory Staff', 'Accountant']
-          && (memberId == getAfter(storePath(storeId)).data.ownerUid
-            ? request.resource.data.role == 'Owner'
-            : request.resource.data.role != 'Owner');
-        allow delete: if false;
-      }
-
-       match /orders/{orderId} {
-         allow read: if canReadRecords(storeId, 'orders')
-           || (signedIn() && resource.data.customerUid == request.auth.uid)
-           || (resource.data.source == 'storefront' && resource.data.receiptNo is string);
-         allow create: if (isOwner(storeId) || hasRole(storeId, ['Manager', 'Sales Staff']))
-           && request.resource.data.status == 'pending'
-           && request.resource.data.locked == false
-           || isStorefrontCustomerOrderCreate();
-         allow update: if (
-             (isOwner(storeId) || hasRole(storeId, ['Manager']))
-             && resource.data.status == 'pending'
-             && resource.data.get('locked', false) != true
-             && request.resource.data.status in ['pending', 'approved', 'cancelled', 'completed']
-           )
-           || (
-             (isOwner(storeId) || hasRole(storeId, ['Manager']))
-             && resource.data.status == 'approved'
-             && request.resource.data.status == 'completed'
-             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'completedBy'])
-           )
-           || (
-             hasRole(storeId, ['Sales Staff'])
-             && resource.data.status == 'pending'
-             && resource.data.get('locked', false) != true
-             && request.resource.data.status == 'pending'
-             && request.resource.data.locked == false
-           );
-         allow delete: if false;
-       }
-
-       match /receipts/{receiptId} {
-         allow read: if canReadRecords(storeId, 'receipts');
-         allow create, update: if isOwner(storeId) || hasRole(storeId, ['Manager']);
-         allow delete: if false;
-       }
-
-       match /products/{productId} {
-         allow read: if (resource.data.get('archived', false) != true
-           && resource.data.get('status', 'active') != 'archived'
-           && resource.data.get('status', 'active') != 'inactive')
-           || canReadRecords(storeId, 'products');
-         allow create, update: if isOwner(storeId) || hasRole(storeId, ['Manager', 'Inventory Staff'])
-           || (signedIn()
-             && request.resource.data.reservedQty is number
-             && request.resource.data.reservedQty > resource.data.get('reservedQty', 0)
-             && request.resource.data.reservedQty <= resource.data.stockQty
-             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedQty', 'updatedAt']));
-         allow delete: if false;
-       }
-        allow read: if canReadRecords(storeId, 'inventoryMovements');
-        allow create: if canCreateRecords(storeId, 'inventoryMovements')
-          && request.resource.data.productId is string
-          && request.resource.data.quantity is number
-          && request.resource.data.quantity > 0
-          && request.resource.data.movementType is string;
-        allow update, delete: if false;
-      }
-
-      match /customers/{customerId} {
-        allow read: if canReadRecords(storeId, 'customers');
-        allow create: if isOwner(storeId)
-          || hasRole(storeId, ['Manager', 'Accountant'])
-          || (
-            hasRole(storeId, ['Sales Staff'])
-            && request.resource.data.get('outstandingBalance', 0) == 0
-            && request.resource.data.get('creditLimit', 0) == 0
-          );
-        allow update: if isOwner(storeId)
-          || hasRole(storeId, ['Manager', 'Accountant'])
-          || (
-            hasRole(storeId, ['Sales Staff', 'Inventory Staff'])
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['outstandingBalance', 'creditLimit'])
-          );
-        allow delete: if false;
-      }
-
-      match /notifications/{notificationId} {
-        allow read: if canReadRecords(storeId, 'notifications');
-        allow create: if isOwner(storeId) || hasRole(storeId, ['Manager']);
-        allow update: if isOwner(storeId)
-          || hasRole(storeId, ['Manager'])
-          || (
-            isActiveMember(storeId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt', 'updatedAt', 'updatedBy'])
-          );
-        allow delete: if false;
-      }
-
-      match /{collectionName}/{recordId} {
-        allow read: if collectionName != 'orders'
-          && collectionName != 'receipts'
-          && collectionName != 'inventoryMovements'
-           && collectionName != 'members'
-           && collectionName != 'products'
-           && collectionName != 'customers'
-           && collectionName != 'notifications'
-           && canReadRecords(storeId, collectionName);
-        allow create: if collectionName != 'orders'
-          && collectionName != 'receipts'
-          && collectionName != 'inventoryMovements'
-           && collectionName != 'members'
-           && collectionName != 'products'
-           && collectionName != 'customers'
-           && collectionName != 'notifications'
-           && canCreateRecords(storeId, collectionName);
-        allow update: if collectionName != 'orders'
-          && collectionName != 'receipts'
-          && collectionName != 'inventoryMovements'
-           && collectionName != 'members'
-           && collectionName != 'products'
-           && collectionName != 'customers'
-           && collectionName != 'notifications'
-           && canUpdateRecords(storeId, collectionName);
-        allow delete: if false;
-      }
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId))
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.customerUid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == 'delivered';
+      allow update, delete: if isAdmin();
     }
   }
 }

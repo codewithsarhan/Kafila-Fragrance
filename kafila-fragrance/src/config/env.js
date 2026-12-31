@@ -11,10 +11,11 @@ export const firebaseConfig = {
 };
 
 export const cloudinaryConfig = {
-  cloudName: env.VITE_CLOUDINARY_CLOUD_NAME,
+  cloudName: env.VITE_CLOUDINARY_CLOUD_NAME || "ymt8uwxv",
+  uploadPreset: env.VITE_CLOUDINARY_UPLOAD_PRESET || "kafila_unsigned",
+  folder: "kafila-products",
 };
 
-export const adminUid = env.VITE_ADMIN_UID;
+export const adminUid = env.VITE_ADMIN_UID || "pE1TovfcoXeSKiClAdpvSqBkrAo1";
 export const isAdminUser = (user) => Boolean(user && adminUid && user.uid === adminUid);
-export const defaultStoreId = env.VITE_DEFAULT_STORE_ID || "TSMV87WlLchooVkZlR9N";
 export const hasFirebaseConfig = Boolean(firebaseConfig.apiKey);

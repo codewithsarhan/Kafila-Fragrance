@@ -1,5 +1,5 @@
-const CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-const UPLOAD_PRESET = "kafila_unsigned";
+import { cloudinaryConfig } from "../config/env";
+
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_TYPES = new Map([
   ["image/jpeg", [".jpg", ".jpeg"]],
@@ -8,7 +8,7 @@ const ALLOWED_TYPES = new Map([
 ]);
 
 export function optimizeCloudinaryUrl(url, width = 480) {
-  if (typeof url !== "string" || !url) return url;
+  if (typeof url !== "string" || !url) return "";
   const match = url.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.+)$/);
   if (!match) return url;
   const firstSegment = match[2].split("/")[0] || "";
@@ -17,8 +17,8 @@ export function optimizeCloudinaryUrl(url, width = 480) {
   return `${match[1]}f_auto,q_auto,w_${safeWidth},c_limit/${match[2]}`;
 }
 
-export async function uploadCloudinaryImage(file, { ownerId, storeId } = {}) {
-  if (!file) throw new Error("Choose an image first.");
+export async function uploadCloudinaryImage(file) {
+  if (!file) throw new Error("Choose a product image first.");
   const fileName = String(file.name || "");
   const dotIndex = fileName.lastIndexOf(".");
   const extension = dotIndex > 0 ? fileName.slice(dotIndex).toLowerCase() : "";
@@ -27,26 +27,25 @@ export async function uploadCloudinaryImage(file, { ownerId, storeId } = {}) {
     throw new Error("Choose a JPG, JPEG, PNG, or WebP image.");
   }
   if (file.size > MAX_FILE_SIZE) throw new Error("Image must be 5 MB or smaller.");
-  if (!CLOUD_NAME) throw new Error("Cloudinary is not configured. Add VITE_CLOUDINARY_CLOUD_NAME.");
-  if (!ownerId && !storeId) throw new Error("An owner or store ID is required to associate this upload.");
+  if (!cloudinaryConfig.cloudName) {
+    throw new Error("Cloudinary cloud name is missing. Set VITE_CLOUDINARY_CLOUD_NAME.");
+  }
 
-  const scope = storeId || `owners/${ownerId}/store-profile`;
   const body = new FormData();
   body.append("file", file);
-  body.append("upload_preset", UPLOAD_PRESET);
-  body.append("folder", `kafila-products/${scope}`);
-  body.append("public_id", crypto.randomUUID());
+  body.append("upload_preset", cloudinaryConfig.uploadPreset);
+  body.append("folder", cloudinaryConfig.folder);
+
   const response = await fetch(
-    `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
+    `https://api.cloudinary.com/v1_1/${cloudinaryConfig.cloudName}/image/upload`,
     { method: "POST", body },
   );
   const result = await response.json();
   if (!response.ok) {
-    console.error("Cloudinary upload failed:", result);
-    throw new Error(result.error?.message || "Image upload failed.");
+    throw new Error(result?.error?.message || "Image upload failed.");
   }
-  if (!result.secure_url || !result.public_id) {
+  if (!result.secure_url) {
     throw new Error("Cloudinary returned an incomplete upload response.");
   }
-  return { secureUrl: result.secure_url, publicId: result.public_id };
+  return { secureUrl: result.secure_url, publicId: result.public_id || "" };
 }

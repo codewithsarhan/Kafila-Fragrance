@@ -1,119 +1,174 @@
 import { useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Eye, EyeOff, ShieldCheck, Sparkles } from "lucide-react";
-import { Navigate, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import KafilaCrest from "../../components/common/KafilaCrest";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
-import { signInUser, signUpCustomer } from "../../firebase/auth";
-import { adminUid } from "../../config/env";
+import { signInUser, signInWithGoogle, signUpCustomer } from "../../firebase/auth";
+import { isAdminUser } from "../../config/env";
 import { brand } from "../../config/brand";
-
-const isAdminEmail = (email) => email.trim().toLowerCase() === brand.email.toLowerCase();
 
 export default function AuthPage() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get("next") || location.state?.from || "/";
-  const customerDestination = nextPath.startsWith("/") && !nextPath.startsWith("//") && !nextPath.startsWith("/admin") ? nextPath : "/";
+  const rawNext = searchParams.get("next") || "/";
+  const nextPath = rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/admin") ? rawNext : "/";
+  const orderReason = searchParams.get("reason") === "order";
+
   const [mode, setMode] = useState("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  if (!loading && user) {
-    return <Navigate to={user.uid === adminUid ? "/admin" : customerDestination} replace />;
+  if (!loading && user && !isAdminUser(user)) {
+    return <Navigate to={nextPath} replace />;
   }
 
-  function changeMode(nextMode) {
-    setMode(nextMode);
-    setError("");
-    setPassword("");
-  }
-
-  async function submit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    const normalizedEmail = email.trim().toLowerCase();
-    setSubmitting(true);
     setError("");
-
+    setBusy(true);
     try {
       if (mode === "signup") {
-        const customer = await signUpCustomer(name, normalizedEmail, password);
-        navigate(customer.uid === adminUid ? "/admin" : customerDestination, { replace: true });
-        return;
-      }
-
-      const credential = await signInUser(normalizedEmail, password);
-      navigate(credential.user.uid === adminUid ? "/admin" : customerDestination, { replace: true });
-    } catch (authError) {
-      if (mode === "login" && authError.code === "auth/user-not-found" && !isAdminEmail(normalizedEmail)) {
-        setMode("signup");
-        setEmail(normalizedEmail);
-        setError("No account found for that email. Create your customer account below.");
-      } else if (isAdminEmail(normalizedEmail) && mode === "login" && ["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found"].includes(authError.code)) {
-        setError("Incorrect admin password. Please try again.");
+        await signUpCustomer(name, email, password);
       } else {
-        setError(authError.message || "We couldn't complete that request. Please try again.");
+        await signInUser(email, password);
       }
+      navigate(nextPath, { replace: true });
+    } catch (err) {
+      const messages = {
+        "auth/invalid-credential": "Incorrect email or password.",
+        "auth/email-already-in-use": "An account already exists with this email. Please sign in.",
+        "auth/weak-password": "Password must be at least 6 characters.",
+        "auth/invalid-email": "Enter a valid email address.",
+      };
+      setError(messages[err.code] || err.message || "Authentication failed.");
     } finally {
-      setSubmitting(false);
+      setBusy(false);
+    }
+  }
+
+  async function handleGoogle() {
+    setError("");
+    setBusy(true);
+    try {
+      await signInWithGoogle();
+      navigate(nextPath, { replace: true });
+    } catch (err) {
+      const messages = {
+        "auth/popup-closed-by-user": "Google sign-in popup was closed.",
+        "auth/popup-blocked": "Please allow popups and try Google sign-in again.",
+      };
+      setError(messages[err.code] || err.message || "Google sign-in failed.");
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-ambient auth-ambient-gold" />
-      <div className="auth-ambient auth-ambient-blue" />
-      <Link to="/" className="auth-back-link">← Back to the collection</Link>
-      <motion.section
-        className="auth-card"
-        initial={{ opacity: 0, y: 22 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.65, ease: [0.2, 0.75, 0.25, 1] }}
-      >
-        <KafilaCrest to="/" size="large" className="auth-brand" />
-        <div className="auth-intro">
-          <span className="auth-pretitle"><Sparkles size={13} /> YOUR KAFILA ACCOUNT</span>
-          <h1>{mode === "login" ? <>Welcome <em>back.</em></> : <>Make it <em>yours.</em></>}</h1>
-          <p>{searchParams.get("required") === "order" ? "Please log in or create an account to place an order." : mode === "login" ? "Sign in to pick up where your next signature scent begins." : "Create your account for a more personal Kafila experience."}</p>
+    <div className="mx-auto flex max-w-md flex-col justify-center px-4 py-14 sm:px-6">
+      <div className="gold-card p-7 sm:p-8">
+        <div className="text-center">
+          <img
+            src="/images/kafila-logo.jpg"
+            alt="Kafila Fragrance"
+            className="mx-auto h-14 w-14 rounded-full border border-[#C8A24A]/50 object-cover"
+          />
+          <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">{brand.name}</p>
+          <h1 className="mt-1 font-serif-luxury text-3xl font-semibold text-[#F7F4EE]">
+            {mode === "login" ? "Customer Sign In" : "Create Account"}
+          </h1>
+          <p className="mt-2 text-sm text-[#A8A29A]">
+            {orderReason
+              ? "Sign in or create a customer account to complete your order and track delivery."
+              : "Track your orders, save delivery details, and rate delivered fragrances."}
+          </p>
         </div>
 
-        <div className="auth-tabs" role="tablist" aria-label="Account access">
-          <button type="button" role="tab" aria-selected={mode === "login"} className={mode === "login" ? "active" : ""} onClick={() => changeMode("login")}>Sign in</button>
-          <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "active" : ""} onClick={() => changeMode("signup")}>Create account</button>
-          <motion.span className="auth-tab-indicator" animate={{ x: mode === "login" ? "0%" : "100%" }} transition={{ type: "spring", stiffness: 340, damping: 32 }} />
-        </div>
-
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.form
-            key={mode}
-            className="auth-form"
-            onSubmit={submit}
-            initial={{ opacity: 0, x: mode === "login" ? -12 : 12 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: mode === "login" ? 12 : -12 }}
-            transition={{ duration: 0.2 }}
+        <div className="mt-6 grid grid-cols-2 rounded-xl border border-white/10 bg-[#0B0B0D] p-1">
+          <button
+            type="button"
+            onClick={() => { setMode("login"); setError(""); }}
+            className={`rounded-lg py-2 text-sm font-semibold transition ${
+              mode === "login" ? "bg-[#C8A24A] text-[#0B0B0D]" : "text-[#A8A29A] hover:text-[#F7F4EE]"
+            }`}
           >
-            {mode === "signup" && <label className="auth-label">Full name<input required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we address you?" /></label>}
-            <label className="auth-label">Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
-            <label className="auth-label">Password<span className="auth-password-field"><input required type={showPassword ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "signup" ? 6 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={mode === "signup" ? "At least 6 characters" : "Enter your password"} /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></span></label>
-            {mode === "signup" && isAdminEmail(email) && <p className="auth-inline-note"><ShieldCheck size={14} /> This address is reserved for the Kafila administrator.</p>}
-            {error && <p className="auth-error" role="alert">{error}</p>}
-            <button type="submit" className="button button-gold auth-submit" disabled={submitting || (mode === "signup" && isAdminEmail(email))}>
-              {submitting ? "One moment..." : mode === "login" ? "Sign in to Kafila" : "Create my account"} <ArrowRight size={16} />
-            </button>
-          </motion.form>
-        </AnimatePresence>
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode("signup"); setError(""); }}
+            className={`rounded-lg py-2 text-sm font-semibold transition ${
+              mode === "signup" ? "bg-[#C8A24A] text-[#0B0B0D]" : "text-[#A8A29A] hover:text-[#F7F4EE]"
+            }`}
+          >
+            Sign Up
+          </button>
+        </div>
 
-        <div className="auth-divider"><span />OR<span /></div>
-        <Link className="auth-guest-link" to="/shop">Continue browsing as a guest <ArrowRight size={14} /></Link>
-        <p className="auth-privacy">Your details stay with Kafila and are used to support your orders.</p>
-      </motion.section>
-    </main>
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {mode === "signup" && (
+            <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+              <span>Full Name</span>
+              <input
+                required
+                autoComplete="name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your full name"
+                className="luxury-input"
+              />
+            </label>
+          )}
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>Email Address</span>
+            <input
+              required
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="luxury-input"
+            />
+          </label>
+          <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+            <span>Password</span>
+            <input
+              required
+              type="password"
+              minLength={mode === "signup" ? 6 : undefined}
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === "signup" ? "At least 6 characters" : "Enter your password"}
+              className="luxury-input"
+            />
+          </label>
+
+          {error && (
+            <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300" role="alert">
+              {error}
+            </p>
+          )}
+
+          <button type="submit" disabled={busy} className="btn-gold w-full py-2.5">
+            {busy ? "Please wait…" : mode === "login" ? "Sign In" : "Create Customer Account"}
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </form>
+
+        <div className="my-5 flex items-center gap-3 text-xs text-[#6B665F]">
+          <span className="h-px flex-1 bg-white/10" />
+          OR
+          <span className="h-px flex-1 bg-white/10" />
+        </div>
+
+        <button type="button" disabled={busy} onClick={handleGoogle} className="btn-outline-luxury w-full py-2.5">
+          Continue with Google
+        </button>
+      </div>
+    </div>
   );
 }

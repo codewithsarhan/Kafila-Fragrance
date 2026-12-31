@@ -1,4 +1,4 @@
-import { doc, getDoc, onSnapshot, query, collection, where } from "firebase/firestore";
+import { doc, getDoc, onSnapshot, query, collection } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { defaultStoreId } from "../config/env";
 import { getProductImageUrl } from "../utils/productImage";

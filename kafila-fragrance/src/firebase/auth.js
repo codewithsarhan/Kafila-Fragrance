@@ -1,21 +1,18 @@
 import {
+  GoogleAuthProvider,
   createUserWithEmailAndPassword,
-  getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   updateProfile,
 } from "firebase/auth";
-import { saveCustomerProfile } from "./firestore";
-import { brand } from "../config/brand";
-import { app } from "./firebase";
-
-export const auth = app ? getAuth(app) : null;
+import { auth } from "../lib/firebase";
+import { ensureUserProfile } from "../lib/storefrontData";
+import { isAdminUser } from "../config/env";
 
 function requireAuth() {
-  if (!auth) {
-    throw new Error("Firebase is not configured. Add the required VITE_FIREBASE_* values.");
-  }
+  if (!auth) throw new Error("Firebase Auth is not configured.");
   return auth;
 }
 
@@ -23,26 +20,31 @@ export function observeAuth(callback) {
   return onAuthStateChanged(requireAuth(), callback);
 }
 
-export function signInUser(email, password) {
+export async function signInUser(email, password) {
   return signInWithEmailAndPassword(requireAuth(), email.trim().toLowerCase(), password);
 }
 
 export async function signUpCustomer(name, email, password) {
   const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail === brand.email.toLowerCase()) {
-    throw new Error("This email is reserved for the Kafila administrator. Please sign in.");
-  }
-
   const credential = await createUserWithEmailAndPassword(requireAuth(), normalizedEmail, password);
+  await updateProfile(credential.user, { displayName: name.trim() });
   try {
-    await updateProfile(credential.user, { displayName: name.trim() });
-    await saveCustomerProfile(credential.user.uid, {
-      name: name.trim(),
-      email: normalizedEmail,
-    });
-  } catch (profileError) {
-    await signOut(requireAuth());
-    throw new Error(`Your account was created, but its customer profile could not be saved. ${profileError.message}`, { cause: profileError });
+    await ensureUserProfile(credential.user, { name: name.trim(), email: normalizedEmail });
+  } catch {
+    // Profile will be re-created on next checkout/account open if needed
+  }
+  return credential.user;
+}
+
+export async function signInWithGoogle() {
+  const provider = new GoogleAuthProvider();
+  const credential = await signInWithPopup(requireAuth(), provider);
+  if (!isAdminUser(credential.user)) {
+    try {
+      await ensureUserProfile(credential.user);
+    } catch {
+      // Non-blocking profile sync
+    }
   }
   return credential.user;
 }

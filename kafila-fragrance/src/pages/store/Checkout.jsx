@@ -1,175 +1,354 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
+import { Check, CheckCircle2, Copy, MessageCircle, Phone } from "lucide-react";
+import { useAuth } from "../../context/AuthContext";
 import { useCart } from "../../context/CartContext";
-import Loader from "../../components/common/Loader";
 import { useStoreSettings } from "../../context/StoreSettingsContext";
 import { useToast } from "../../components/common/Toast";
-import { uploadImage } from "../../services/cloudinaryService";
-import { createOrder } from "../../services/orderService";
-import { generateTrackingId } from "../../utils/generateTrackingId";
-import { formatCurrency } from "../../utils/formatCurrency";
-import { getCartTotals } from "../../utils/pricing";
-import { getProductImageUrl } from "../../utils/productImage";
-import { useAuth } from "../../context/AuthContext";
-import { isAdminUser } from "../../config/env";
-import { getCustomerProfile } from "../../firebase/firestore";
-
-const initialCustomer = { customerName: "", phone: "", email: "", city: "", address: "", notes: "" };
+import Loader from "../../components/common/Loader";
+import { getUserProfile, placeOrder } from "../../lib/storefrontData";
+import { formatCustomerCode, formatPKR, normalizeWhatsAppNumber } from "../../lib/format";
+import { optimizeCloudinaryUrl } from "../../lib/cloudinary";
+import { brand } from "../../config/brand";
 
 export default function Checkout() {
-  const { items, clearCart } = useCart();
   const { user, loading: authLoading } = useAuth();
-  const { settings, loading: settingsLoading, error: settingsError } = useStoreSettings();
-  const [customer, setCustomer] = useState(initialCustomer);
-  const [paymentMethod, setPaymentMethod] = useState("");
-  const [provider, setProvider] = useState("");
-  const [transactionId, setTransactionId] = useState("");
-  const [proofFile, setProofFile] = useState(null);
-  const [placing, setPlacing] = useState(false);
-  const [error, setError] = useState("");
-  const [trackingId, setTrackingId] = useState("");
-  const [profileLoading, setProfileLoading] = useState(true);
+  const { items, subtotal, clearCart } = useCart();
+  const { settings } = useStoreSettings();
   const toast = useToast();
 
-  const onlineMethods = useMemo(() => (settings.onlineMethods || []).filter((method) => method.enabled), [settings.onlineMethods]);
-  const selectedPaymentMethod = paymentMethod || (settings.codEnabled ? "COD" : "ONLINE");
-  const liveTotals = getCartTotals(items, 0, settings.taxPercent);
-  const deliveryCharge = settings.freeDeliveryMinOrder > 0 && liveTotals.subtotal >= settings.freeDeliveryMinOrder
-    ? 0
-    : Number(settings.deliveryCharge) || 0;
-  const totals = getCartTotals(items, deliveryCharge, settings.taxPercent);
-  const taxAmount = totals.taxAmount;
-  const total = totals.total;
-  const selectedProviderLabel = provider || onlineMethods[0]?.label || "";
-  const selectedProvider = onlineMethods.find((method) => method.label === selectedProviderLabel);
+  const [customer, setCustomer] = useState({ name: "", phone: "", city: "", address: "", note: "" });
+  const [selectedKey, setSelectedKey] = useState("");
+  const [senderName, setSenderName] = useState("");
+  const [transactionId, setTransactionId] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [placing, setPlacing] = useState(false);
+  const [error, setError] = useState("");
+  const [placedOrder, setPlacedOrder] = useState(null);
+
+  const enabledMethods = useMemo(() => {
+    const pm = settings.paymentMethods || {};
+    return [
+      { key: "cod", ...(pm.cod || { enabled: true, label: "Cash on Delivery (COD)" }) },
+      { key: "easypaisa", ...(pm.easypaisa || { enabled: false, label: "Easypaisa" }) },
+      { key: "jazzcash", ...(pm.jazzcash || { enabled: false, label: "JazzCash" }) },
+      { key: "bank", ...(pm.bank || { enabled: false, label: "Bank Transfer" }) },
+    ].filter((m) => m.enabled);
+  }, [settings.paymentMethods]);
+
+  const activeKey = enabledMethods.some((m) => m.key === selectedKey)
+    ? selectedKey
+    : (enabledMethods[0]?.key || "cod");
+  const activeMethod = enabledMethods.find((m) => m.key === activeKey);
+
+  const freeFrom = Number(settings.freeDeliveryMinOrder || 0);
+  const deliveryCharge = freeFrom > 0 && subtotal >= freeFrom ? 0 : Number(settings.deliveryCharge || 0);
+  const total = subtotal + deliveryCharge;
+  const customerCode = user ? formatCustomerCode(user.uid) : "";
 
   useEffect(() => {
-    if (!user || isAdminUser(user)) {
-      return;
-    }
+    if (!user) return undefined;
     let active = true;
-    getCustomerProfile(user.uid).then((profile) => {
-      if (!active) return;
-      setCustomer((current) => ({
-        ...current,
-        customerName: profile?.name || user.displayName || current.customerName,
-        phone: profile?.phone || current.phone,
-        city: profile?.city || current.city,
-        address: profile?.address || current.address,
-        email: user.email || current.email,
-      }));
-      setProfileLoading(false);
-    }).catch((profileError) => {
-      if (!active) return;
-      setError(`Could not load your saved delivery details. ${profileError.message}`);
-      setProfileLoading(false);
-    });
+    getUserProfile(user.uid)
+      .then((profile) => {
+        if (!active) return;
+        setCustomer((prev) => ({
+          ...prev,
+          name: profile?.name || user.displayName || prev.name,
+          phone: profile?.phone || prev.phone,
+          city: profile?.city || prev.city,
+          address: profile?.address || prev.address,
+        }));
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, [user]);
 
-  function updateCustomer(event) {
-    setCustomer({ ...customer, [event.target.name]: event.target.value });
+  if (authLoading) return <Loader label="Checking your account…" />;
+  if (!user) return <Navigate to="/auth?next=/checkout&reason=order" replace />;
+
+  function buildMessageHref(orderRef = "") {
+    const ownerPhone = activeMethod?.whatsappNumber || settings.whatsappNumber || brand.phone;
+    const waDigits = normalizeWhatsAppNumber(ownerPhone);
+    const refText = orderRef || "New Order";
+    const text = `Assalam-o-Alaikum, I am sending payment proof for Kafila Fragrance.\nOrder Ref: ${refText}\nCustomer ID: ${customerCode}\nName: ${customer.name || user.displayName || "Customer"}\nMethod: ${activeMethod?.label || activeKey}\nAmount: ${formatPKR(total)}${transactionId ? `\nTx ID: ${transactionId}` : ""}`;
+    if (waDigits) return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+    return ownerPhone ? `tel:${ownerPhone}` : "";
+  }
+
+  async function copyAccountNumber(number) {
+    try {
+      await navigator.clipboard.writeText(String(number || ""));
+      setCopied(true);
+      toast("Account number copied!");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast("Select and copy the account number manually.", "error");
+    }
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!user || isAdminUser(user) || !items.length || settingsLoading || settingsError) return;
-    if (selectedPaymentMethod === "ONLINE" && (!selectedProvider || !transactionId.trim())) {
-      setError("Choose an available payment account and enter your transaction ID.");
-      return;
-    }
-
-    setPlacing(true);
+    if (!items.length || !activeMethod) return;
     setError("");
+    setPlacing(true);
     try {
-      const paymentProofUrl = proofFile ? await uploadImage(proofFile, "kafila-payment-proofs") : "";
-      const newTrackingId = generateTrackingId();
-      await createOrder({
-        trackingId: newTrackingId,
-        userId: user.uid,
-        customerEmail: user.email || "",
-        ...customer,
-        email: user.email || customer.email.trim(),
-        items: totals.lines.map(({ id, name, size, price, discountType, discountValue, discountAmount, unitPrice, taxPercent, lineSubtotal, lineTax, quantity, imageUrl }) => ({
-          id, name, size, price, discountType, discountValue, discountAmount, unitPrice, taxPercent, lineSubtotal, lineTax, quantity,
-          imageUrl: getProductImageUrl({ name, imageUrl }),
-        })),
-        subtotal: totals.subtotal,
+      const created = await placeOrder({
+        user,
+        customer,
+        items,
+        paymentMethod: activeMethod.key,
+        paymentLabel: activeMethod.label,
+        senderName,
+        transactionId,
         deliveryCharge,
-        taxAmount,
-        total,
-        paymentMethod: selectedPaymentMethod,
-        onlineProvider: selectedPaymentMethod === "ONLINE" ? selectedProviderLabel : "",
-        transactionId: selectedPaymentMethod === "ONLINE" ? transactionId.trim() : "",
-        paymentProofUrl,
-        status: "Pending",
-        adminNote: "",
       });
       clearCart();
-      setTrackingId(newTrackingId);
-      toast("Your order has been placed.");
-    } catch (orderError) {
-      setError(`We couldn't place your order. ${orderError.message}`);
+      setPlacedOrder(created);
+      toast("Order submitted for admin approval!");
+    } catch (err) {
+      setError(err.message || "Could not place your order. Please try again.");
     } finally {
       setPlacing(false);
     }
   }
 
-  async function copyTrackingId() {
-    try {
-      await navigator.clipboard.writeText(trackingId);
-      toast("Tracking number copied.");
-    } catch {
-      setError("Copy isn't available in this browser. Select and copy the tracking number.");
-    }
-  }
-
-  if (trackingId) {
+  if (placedOrder) {
+    const waHref = placedOrder.paymentMethod !== "cod" ? buildMessageHref(placedOrder.orderCode) : "";
     return (
-      <main className="page-main">
-        <section className="container order-success">
-          <div className="success-seal">✓</div><p className="eyebrow">THANK YOU FOR CHOOSING KAFILA</p><h1>Your order is <em>in good hands.</em></h1><p>We have received your order. Save your tracking number to check its status at any time.</p>
-          <div className="tracking-copy-card"><span>YOUR TRACKING NUMBER</span><strong>{trackingId}</strong><button className="button button-outline" onClick={copyTrackingId}>Copy number</button></div>
-          <Link className="button button-gold" to={`/track-order?id=${trackingId}`}>Track your order <span>→</span></Link>
-        </section>
-      </main>
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <div className="gold-card p-8 sm:p-10">
+          <CheckCircle2 className="mx-auto h-14 w-14 text-[#C8A24A]" />
+          <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">Order Received</p>
+          <h1 className="mt-2 font-serif-luxury text-3xl font-semibold text-[#F7F4EE]">Pending Admin Approval</h1>
+          <p className="mt-3 text-sm text-[#A8A29A]">
+            Thank you, {placedOrder.customerName}! Your order has been placed and is waiting for owner confirmation.
+          </p>
+
+          <div className="mt-6 grid gap-3 rounded-xl border border-white/10 bg-[#0B0B0D] p-5 text-left sm:grid-cols-2">
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-[#6B665F]">Order ID</p>
+              <p className="font-mono text-base font-bold text-[#DFBC68]">{placedOrder.orderCode}</p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-[#6B665F]">Customer ID</p>
+              <p className="font-mono text-base font-bold text-[#28A9E0]">{placedOrder.customerCode}</p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-[#6B665F]">Payment Method</p>
+              <p className="text-sm font-semibold text-[#F7F4EE]">{placedOrder.paymentLabel}</p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wider text-[#6B665F]">Total</p>
+              <p className="text-sm font-bold text-[#C8A24A]">{formatPKR(placedOrder.total)}</p>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {waHref && (
+              <a href={waHref} target="_blank" rel="noreferrer" className="btn-outline-luxury border-[#25D366]/50 text-emerald-300 hover:bg-[#25D366]/10">
+                <MessageCircle className="h-4 w-4" /> Send Payment Proof to Owner
+              </a>
+            )}
+            <Link to="/orders" className="btn-gold">Track My Order</Link>
+            <Link to="/shop" className="btn-outline-luxury">Continue Shopping</Link>
+          </div>
+        </div>
+      </div>
     );
   }
 
-  if (authLoading) return <main className="page-main"><Loader label="Checking your account" /></main>;
-  if (!user) return <Navigate to="/auth?next=/checkout&required=order" replace state={{ from: "/checkout" }} />;
-  if (isAdminUser(user)) return <Navigate to="/admin" replace />;
+  if (items.length === 0) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-20 text-center">
+        <div className="gold-card p-10">
+          <h1 className="font-serif-luxury text-3xl text-[#F7F4EE]">Your cart is empty</h1>
+          <p className="mt-2 text-sm text-[#A8A29A]">Add a fragrance before heading to checkout.</p>
+          <Link to="/shop" className="btn-gold mt-6">Explore Perfumes</Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <main className="page-main">
-      <section className="page-hero checkout-hero"><div className="container"><p className="eyebrow">ALMOST YOURS</p><h1>Make it <em>official.</em></h1><p>Thoughtful details make a thoughtful delivery.</p></div></section>
-      {!items.length ? <section className="container empty-collection"><h2>Your bag is empty.</h2><p>Find a fragrance worth bringing home.</p><Link className="button button-water" to="/shop">Explore the collection</Link></section> :
-        <form className="container checkout-layout" onSubmit={handleSubmit}>
-          <div className="checkout-main">
-            <section className="form-card"><div className="checkout-step"><span>01</span><div><h2>Delivery details</h2><p>Where should we send your fragrance?</p></div></div>
-              <div className="form-grid"><label className="field-label field-full">Full name<input required name="customerName" value={customer.customerName} onChange={updateCustomer} autoComplete="name" /></label><label className="field-label">Phone number<input required name="phone" type="tel" pattern="03[0-9]{9}" placeholder="03XXXXXXXXX" value={customer.phone} onChange={updateCustomer} autoComplete="tel" /></label><label className="field-label">Email<input readOnly type="email" value={user.email || ""} autoComplete="email" /></label><label className="field-label field-full">City<input required name="city" value={customer.city} onChange={updateCustomer} autoComplete="address-level2" /></label><label className="field-label field-full">Full street address<textarea required name="address" rows="3" value={customer.address} onChange={updateCustomer} autoComplete="street-address" /></label><label className="field-label field-full">Order note <span className="optional">(optional)</span><textarea name="notes" rows="2" value={customer.notes} onChange={updateCustomer} placeholder="Anything we should know?" /></label></div>
-            </section>
-            <section className="form-card"><div className="checkout-step"><span>02</span><div><h2>Payment method</h2><p>Choose how you'd like to pay.</p></div></div>
-              <div className="payment-options">
-                {settings.codEnabled && <label className={`payment-option ${selectedPaymentMethod === "COD" ? "selected" : ""}`}><input type="radio" name="paymentMethod" value="COD" checked={selectedPaymentMethod === "COD"} onChange={() => setPaymentMethod("COD")} /><span><b>Cash on delivery</b><small>Pay when your order arrives</small></span><i>⌂</i></label>}
-                {settings.onlinePaymentEnabled && onlineMethods.length > 0 && <label className={`payment-option ${selectedPaymentMethod === "ONLINE" ? "selected" : ""}`}><input type="radio" name="paymentMethod" value="ONLINE" checked={selectedPaymentMethod === "ONLINE"} onChange={() => { setPaymentMethod("ONLINE"); setProvider((current) => current || onlineMethods[0]?.label || ""); }} /><span><b>Online payment</b><small>JazzCash, EasyPaisa or bank transfer</small></span><i>◇</i></label>}
+    <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mb-8">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">Checkout</p>
+        <h1 className="mt-1 font-serif-luxury text-4xl font-semibold text-[#F7F4EE]">Complete Your Order</h1>
+        <p className="mt-1 text-xs text-[#A8A29A]">
+          Customer ID: <span className="font-mono font-bold text-[#28A9E0]">{customerCode}</span>
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="grid gap-8 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {/* Delivery Details */}
+          <section className="gold-card space-y-4 p-6">
+            <h2 className="font-serif-luxury text-xl font-semibold text-[#F7F4EE]">1. Delivery Details</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+                <span>Customer Name *</span>
+                <input required value={customer.name} onChange={(e) => setCustomer({ ...customer, name: e.target.value })} placeholder="Full name" className="luxury-input" />
+              </label>
+              <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+                <span>Phone Number *</span>
+                <input required type="tel" value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} placeholder="03XXXXXXXXX" className="luxury-input" />
+              </label>
+            </div>
+            <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+              <span>City *</span>
+              <input required value={customer.city} onChange={(e) => setCustomer({ ...customer, city: e.target.value })} placeholder="e.g. Lahore, Karachi, Islamabad" className="luxury-input" />
+            </label>
+            <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+              <span>Full Delivery Address *</span>
+              <textarea required rows={3} value={customer.address} onChange={(e) => setCustomer({ ...customer, address: e.target.value })} placeholder="House / flat, street, sector, landmark" className="luxury-input" />
+            </label>
+            <label className="block space-y-1.5 text-xs font-medium text-[#A8A29A]">
+              <span>Order Note (optional)</span>
+              <input value={customer.note} onChange={(e) => setCustomer({ ...customer, note: e.target.value })} placeholder="Preferred delivery time or instructions" className="luxury-input" />
+            </label>
+          </section>
+
+          {/* Payment Methods */}
+          <section className="gold-card space-y-4 p-6">
+            <h2 className="font-serif-luxury text-xl font-semibold text-[#F7F4EE]">2. Payment Method</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {enabledMethods.map((method) => {
+                const isSelected = activeKey === method.key;
+                return (
+                  <button
+                    key={method.key}
+                    type="button"
+                    onClick={() => { setSelectedKey(method.key); setCopied(false); }}
+                    className={`rounded-xl border p-4 text-left transition ${
+                      isSelected
+                        ? "border-[#C8A24A] bg-[#C8A24A]/10 text-[#F7F4EE]"
+                        : "border-white/10 bg-[#0B0B0D] text-[#A8A29A] hover:border-white/25"
+                    }`}
+                  >
+                    <p className="text-sm font-bold text-[#F7F4EE]">{method.label}</p>
+                    <p className="mt-1 text-xs text-[#A8A29A]">
+                      {method.key === "cod" ? "Pay when your parcel arrives" : "Transfer & share proof with owner"}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeMethod && activeMethod.key !== "cod" && (
+              <div className="rounded-xl border border-[#C8A24A]/35 bg-[#0B0B0D] p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 text-sm">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#C8A24A]">
+                      {activeMethod.label} Account Details
+                    </p>
+                    {activeMethod.bankName && (
+                      <p className="text-[#A8A29A]">Bank: <strong className="text-[#F7F4EE]">{activeMethod.bankName}</strong></p>
+                    )}
+                    <p className="text-[#A8A29A]">Account Title: <strong className="text-[#F7F4EE]">{activeMethod.accountTitle || "Not set yet"}</strong></p>
+                    <p className="text-[#A8A29A]">
+                      Account / Mobile Number:{" "}
+                      <strong className="font-mono text-[#DFBC68]">{activeMethod.accountNumber || "Not set yet"}</strong>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  {activeMethod.accountNumber && (
+                    <button
+                      type="button"
+                      onClick={() => copyAccountNumber(activeMethod.accountNumber)}
+                      className="btn-outline-luxury py-2 text-xs"
+                    >
+                      {copied ? <><Check className="h-3.5 w-3.5 text-emerald-400" /> Copied!</> : <><Copy className="h-3.5 w-3.5" /> Copy Number</>}
+                    </button>
+                  )}
+                  <a
+                    href={buildMessageHref()}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-outline-luxury border-[#25D366]/50 py-2 text-xs text-emerald-300 hover:bg-[#25D366]/10"
+                  >
+                    {(activeMethod.whatsappNumber || settings.whatsappNumber) ? (
+                      <MessageCircle className="h-3.5 w-3.5" />
+                    ) : (
+                      <Phone className="h-3.5 w-3.5" />
+                    )}
+                    Message Owner
+                  </a>
+                </div>
+
+                <div className="grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
+                  <label className="block space-y-1 text-xs text-[#A8A29A]">
+                    <span>Sender Name (optional)</span>
+                    <input value={senderName} onChange={(e) => setSenderName(e.target.value)} placeholder="Account holder name" className="luxury-input" />
+                  </label>
+                  <label className="block space-y-1 text-xs text-[#A8A29A]">
+                    <span>Transaction ID (optional)</span>
+                    <input value={transactionId} onChange={(e) => setTransactionId(e.target.value)} placeholder="e.g. TRX123456" className="luxury-input" />
+                  </label>
+                </div>
               </div>
-              {selectedPaymentMethod === "ONLINE" && settings.onlinePaymentEnabled && onlineMethods.length > 0 && <div className="online-payment-details">
-                <label className="field-label">Pay using<select value={selectedProviderLabel} onChange={(event) => setProvider(event.target.value)} required>{onlineMethods.map((method, index) => <option key={`${method.label}-${index}`} value={method.label}>{method.label}</option>)}</select></label>
-                {selectedProvider && <div className="account-details"><span>PAYMENT DETAILS</span><p><b>Account title</b> {selectedProvider.accountTitle || "—"}</p><p><b>Account number</b> {selectedProvider.accountNumber || "—"}</p>{selectedProvider.bankName && <p><b>Bank</b> {selectedProvider.bankName}</p>}</div>}
-                <label className="field-label">Transaction ID<input required value={transactionId} onChange={(event) => setTransactionId(event.target.value)} autoComplete="off" /></label>
-                <label className="field-label">Payment receipt <span className="optional">(optional)</span><input type="file" accept="image/*" onChange={(event) => setProofFile(event.target.files?.[0] || null)} />{proofFile && <small className="file-selected">{proofFile.name}</small>}</label>
-              </div>}
-              {!settings.codEnabled && !(settings.onlinePaymentEnabled && onlineMethods.length > 0) && <p className="inline-notice error-notice">Online checkout is not yet configured. Please contact the store.</p>}
-            </section>
+            )}
+          </section>
+        </div>
+
+        {/* Summary */}
+        <aside className="lg:col-span-1">
+          <div className="gold-card sticky top-24 space-y-4 p-6">
+            <h2 className="font-serif-luxury text-xl font-semibold text-[#F7F4EE]">Order Summary</h2>
+            <ul className="max-h-72 space-y-3 overflow-y-auto pr-1">
+              {items.map((item) => {
+                const img = item.imageUrl ? optimizeCloudinaryUrl(item.imageUrl, 120) : "";
+                return (
+                  <li key={item.id} className="flex items-center gap-3 text-sm">
+                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[#0B0B0D]">
+                      {img ? (
+                        <img src={img} alt={item.name} className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center font-serif-luxury text-lg text-[#C8A24A]/40">K</div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-[#F7F4EE]">{item.name}</p>
+                      <p className="text-xs text-[#A8A29A]">Qty {item.quantity} × {formatPKR(item.price)}</p>
+                    </div>
+                    <strong className="text-xs text-[#C8A24A]">{formatPKR(item.price * item.quantity)}</strong>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="space-y-2 border-t border-white/10 pt-4 text-sm">
+              <div className="flex justify-between text-[#A8A29A]">
+                <span>Subtotal</span>
+                <span>{formatPKR(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-[#A8A29A]">
+                <span>Delivery</span>
+                <span>{deliveryCharge === 0 ? "Free" : formatPKR(deliveryCharge)}</span>
+              </div>
+              <div className="flex justify-between border-t border-white/10 pt-2 text-base font-bold text-[#F7F4EE]">
+                <span>Total</span>
+                <span className="text-[#C8A24A]">{formatPKR(total)}</span>
+              </div>
+            </div>
+
+            {error && (
+              <p className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300" role="alert">
+                {error}
+              </p>
+            )}
+
+            <button type="submit" disabled={placing || enabledMethods.length === 0} className="btn-gold w-full py-3">
+              {placing ? "Placing Order…" : `Place Order — ${formatPKR(total)}`}
+            </button>
+            <p className="text-center text-[11px] text-[#6B665F]">
+              Your order starts as Pending until confirmed by Kafila Fragrance.
+            </p>
           </div>
-          <aside className="checkout-summary"><p className="eyebrow">YOUR ORDER</p><h2>Order summary</h2><div className="checkout-items">{totals.lines.map((item) => <div className="checkout-item" key={item.id}><div className="checkout-item-thumb">{getProductImageUrl(item) && <img src={getProductImageUrl(item)} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />}<span>{item.quantity}</span></div><div><strong>{item.name}</strong><small>{item.size} · {item.taxPercent}% tax</small>{item.discountAmount > 0 && <small className="discount-inline">−{formatCurrency(item.discountAmount)} each</small>}</div><strong>{formatCurrency(item.lineSubtotal)}</strong></div>)}</div><div className="summary-rows"><div><span>Subtotal after discounts</span><strong>{formatCurrency(totals.subtotal)}</strong></div><div><span>Delivery</span><strong>{settingsLoading ? "Calculating..." : deliveryCharge === 0 ? "Complimentary" : formatCurrency(deliveryCharge)}</strong></div><div><span>Product taxes</span><strong>{settingsLoading ? "Calculating..." : formatCurrency(taxAmount)}</strong></div></div><div className="summary-total"><span>Total</span><strong>{settingsLoading ? "Calculating..." : formatCurrency(total)}</strong></div>
-            {settingsLoading && <p className="inline-notice">Loading your store's current delivery and tax settings...</p>}
-            {settingsError && <p className="inline-notice error-notice" role="alert">Checkout totals are unavailable: {settingsError}</p>}
-            {error && <p className="inline-notice error-notice" role="alert">{error}</p>}
-            <button type="submit" className="button button-water button-full" disabled={placing || profileLoading || settingsLoading || Boolean(settingsError) || (!settings.codEnabled && !(settings.onlinePaymentEnabled && onlineMethods.length > 0))}>{placing ? "Placing your order..." : "Place order"} <span>→</span></button><p className="checkout-privacy">Your details are only used to fulfil your order.</p>
-          </aside>
-        </form>}
-    </main>
+        </aside>
+      </form>
+    </div>
   );
 }

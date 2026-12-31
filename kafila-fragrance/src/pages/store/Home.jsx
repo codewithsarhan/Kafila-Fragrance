@@ -1,204 +1,185 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
-import { ArrowDownRight, ArrowRight, Droplets, Sparkles } from "lucide-react";
+import { ArrowRight, Search, Sparkles, ShieldCheck, Truck } from "lucide-react";
 import ProductCard from "../../components/store/ProductCard";
-import KafilaCrest from "../../components/common/KafilaCrest";
 import Loader from "../../components/common/Loader";
-import { subscribeProducts } from "../../services/productService";
-import { hasFirebaseConfig, isAdminUser } from "../../config/env";
-import { useAuth } from "../../context/AuthContext";
-
-const signatureDuo = [
-  {
-    name: "VILORA",
-    category: "WARM AMBER · GOLDEN WOODS",
-    image: "/images/vilora.png",
-    theme: "warm",
-    notes: ["Golden amber", "Smoked woods", "Soft spice"],
-    scent: "warm",
-  },
-  {
-    name: "VINCENT 50 ML",
-    category: "AQUATIC · FRESH",
-    image: "/images/vincent.png",
-    theme: "cool",
-    notes: ["Bright citrus", "Aquatic air", "Clean musk"],
-    scent: "fresh",
-  },
-];
+import { computeProductRatings, subscribeAllReviews, subscribeProducts } from "../../lib/storefrontData";
+import { useStoreSettings } from "../../context/StoreSettingsContext";
+import { brand } from "../../config/brand";
 
 export default function Home() {
+  const { settings } = useStoreSettings();
   const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(hasFirebaseConfig);
-  const [error, setError] = useState(hasFirebaseConfig ? "" : "Firebase is not configured. Add the required VITE_FIREBASE_* values.");
-  const { user } = useAuth();
-  const admin = isAdminUser(user);
+  const [reviews, setReviews] = useState([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!hasFirebaseConfig) return undefined;
-    return subscribeProducts((nextProducts) => {
-      setProducts(nextProducts);
-      setLoading(false);
-    }, (subscriptionError) => {
-      setError(subscriptionError.message);
-      setLoading(false);
-    });
+    const stopProducts = subscribeProducts(
+      (items) => {
+        setProducts(items.filter((item) => !item.archived));
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message);
+        setLoading(false);
+      },
+    );
+    const stopReviews = subscribeAllReviews(setReviews, () => {});
+    return () => {
+      stopProducts();
+      stopReviews();
+    };
   }, []);
 
-  const activeProducts = products.filter((product) => product.active !== false);
-  const liveProducts = activeProducts.filter((product) => product.featured && product.inStock).slice(0, 4);
-  const displayProducts = liveProducts.length
-    ? liveProducts
-    : activeProducts.filter((product) => product.inStock).slice(0, 4);
+  const ratingsMap = useMemo(() => computeProductRatings(reviews), [reviews]);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return products;
+    return products.filter(
+      (p) =>
+        String(p.name || "").toLowerCase().includes(q) ||
+        String(p.description || "").toLowerCase().includes(q),
+    );
+  }, [products, search]);
 
   return (
-    <>
-      <section className="hero-duo">
-        <motion.img
-          className="hero-duo-image"
+    <div>
+      {/* Hero */}
+      <section className="relative overflow-hidden border-b border-white/10 bg-[#0B0B0D]">
+        <img
           src="/images/hero-duo.png"
-          alt="VILORA in warm amber light and VINCENT 50 ML in cool aquatic blue"
-          onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
-          initial={{ scale: 1.06 }}
-          animate={{ scale: 1 }}
-          transition={{ duration: 1.4, ease: [0.2, 0.7, 0.25, 1] }}
+          alt="Kafila Fragrance signature duo — Vilora and Vincent"
+          className="absolute inset-0 h-full w-full object-cover opacity-45"
         />
-        <div className="hero-duo-shade" />
-        <div className="container hero-duo-content">
-          <motion.div
-            className="hero-duo-copy"
-            initial="hidden"
-            animate="visible"
-            variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.16, delayChildren: 0.24 } } }}
-          >
-            <motion.p className="eyebrow" variants={riseIn}><Sparkles size={14} /> THE KAFILA SIGNATURE DUO</motion.p>
-            <motion.h1 variants={riseIn}>Two moods.<br /><em>One signature.</em></motion.h1>
-            <motion.p className="hero-duo-description" variants={riseIn}>A warm, golden trail. A cool, clear awakening. Meet the two sides of Kafila Fragrance.</motion.p>
-            <motion.div className="hero-actions" variants={riseIn}>
-              <Link className="button button-gold shimmer-button" to="/shop">Discover the duo <ArrowRight size={16} /></Link>
-              <Link className="hero-text-link" to="/#about">Our story <ArrowDownRight size={15} /></Link>
-            </motion.div>
-            <motion.div className="hero-duo-signature" variants={riseIn}><span /> Made to be remembered</motion.div>
-          </motion.div>
-          <div className="hero-duo-index"><span>01</span><i /><span>THE SIGNATURE COLLECTION</span></div>
-        </div>
-        <div className="hero-split-label hero-split-label-warm"><span>01 / WARM</span><b>VILORA</b></div>
-        <div className="hero-split-label hero-split-label-cool"><span>02 / AQUATIC</span><b>VINCENT 50 ML</b></div>
-      </section>
-
-      <motion.section
-        className="signature-section section"
-        id="signature-duo"
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, amount: 0.2 }}
-        variants={staggerIn}
-      >
-        <div className="container">
-          <motion.div className="section-heading signature-heading" variants={riseIn}>
-            <div><p className="eyebrow">THE SIGNATURE DUO</p><h2>Choose your <em>element.</em></h2></div>
-            <p>Two distinct worlds, composed to leave<br />a lasting impression.</p>
-          </motion.div>
-          <div className="signature-grid">
-            {signatureDuo.map((scent, index) => (
-              <motion.article className={`signature-card signature-card-${scent.theme}`} key={scent.name} variants={riseIn}>
-                <Link to={`/shop?scent=${scent.scent}`} className="signature-image-link" aria-label={`Explore ${scent.name}`}>
-                  <motion.img
-                    className="signature-image"
-                    src={scent.image}
-                    alt={`${scent.name} fragrance`}
-                    loading="lazy"
-                    onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
-                    animate={{ y: [0, -8, 0] }}
-                    transition={{ duration: 5, repeat: Infinity, ease: "easeInOut", delay: index * 0.35 }}
-                  />
-                  <span className="signature-number">0{index + 1}</span>
-                  <span className="signature-view"><ArrowRight size={16} /></span>
-                </Link>
-                <div className="signature-copy">
-                  <p className="eyebrow">{scent.category}</p>
-                  <h3>{scent.name}</h3>
-                  <div className="signature-notes">{scent.notes.map((note) => <span key={note}>{note}</span>)}</div>
-                  <Link to={`/shop?scent=${scent.scent}`} className="signature-link">Discover the scent <ArrowRight size={14} /></Link>
-                </div>
-              </motion.article>
-            ))}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#0B0B0D] via-[#0B0B0D]/80 to-[#0B0B0D]/30" />
+        <div className="relative mx-auto flex min-h-[480px] max-w-7xl flex-col justify-center px-4 py-16 sm:px-6 lg:min-h-[540px] lg:px-8">
+          <span className="inline-flex w-fit items-center gap-2 rounded-full border border-[#C8A24A]/40 bg-[#C8A24A]/10 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#DFBC68]">
+            <Sparkles className="h-3.5 w-3.5" />
+            {settings.storeName || brand.name}
+          </span>
+          <h1 className="mt-5 max-w-xl font-serif-luxury text-4xl font-semibold leading-tight tracking-tight text-[#F7F4EE] sm:text-5xl lg:text-6xl">
+            Two moods.{" "}
+            <span className="text-[#C8A24A]">One signature.</span>
+          </h1>
+          <p className="mt-4 max-w-lg text-base leading-relaxed text-[#A8A29A]">
+            {settings.tagline || brand.tagline} Discover long-lasting luxury fragrances inspired by warm amber gold and crisp aqua freshness.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <Link to="/shop" className="btn-gold px-6 py-3">
+              Shop Collection <ArrowRight className="h-4 w-4" />
+            </Link>
+            <a href="#collection" className="btn-outline-luxury px-6 py-3">
+              Browse Perfumes
+            </a>
+          </div>
+          <div className="mt-10 flex flex-wrap gap-6 text-xs text-[#A8A29A]">
+            <span className="inline-flex items-center gap-2">
+              <Truck className="h-4 w-4 text-[#C8A24A]" /> Delivery in {settings.defaultEta || "2–4 working days"}
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-[#28A9E0]" /> Verified buyer reviews
+            </span>
           </div>
         </div>
-      </motion.section>
-
-      <section className="collection-section section" id="collection">
-        <motion.div
-          className="container"
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={staggerIn}
-        >
-          <motion.div className="section-heading" variants={riseIn}>
-            <div><p className="eyebrow">THE HOUSE EDIT</p><h2>Find your <em>fragrance.</em></h2></div>
-            <Link className="underlined-link" to="/shop">Explore the collection <ArrowRight size={14} /></Link>
-          </motion.div>
-          {loading && <Loader label="Discovering the collection" />}
-          {error && <p className="inline-notice" role="alert">The live collection is temporarily unavailable: {error}</p>}
-          {!loading && !error && displayProducts.length > 0 && (
-            <div className="product-grid">
-              {displayProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} />)}
-            </div>
-          )}
-          {!loading && !error && displayProducts.length === 0 && (
-            <div className="collection-empty">
-              <KafilaCrest size="small" />
-              <p>OUR FIRST TWO SIGNATURES</p>
-              <h3>VILORA <span>·</span> VINCENT 50 ML</h3>
-              <span>Explore the Signature Duo above while our live collection is being prepared.</span>
-              <Link className="signature-link" to="/#signature-duo">Meet the duo <ArrowRight size={14} /></Link>
-            </div>
-          )}
-        </motion.div>
       </section>
 
-      <motion.section
-        className="about-section section"
-        id="about"
-        initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, amount: 0.2 }}
-        variants={staggerIn}
-      >
-        <div className="container about-layout">
-          <motion.div className="about-image-wrap" variants={riseIn}>
-            <img className="about-image" src="/images/vilora.png" alt="VILORA fragrance, the warm golden signature of Kafila" loading="lazy" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
-            <div className="about-image-crest"><KafilaCrest to="/#about" size="small" /></div>
-            <span className="about-image-caption">THE WARMTH OF A FIRST IMPRESSION</span>
-          </motion.div>
-          <motion.div className="about-copy" variants={riseIn}>
-            <p className="eyebrow">A SCENT WITH A POINT OF VIEW</p>
-            <h2>Made for the<br /><em>moments that stay.</em></h2>
-            <p>Kafila Fragrance is an invitation to wear your mood with intention. We bring together expressive, memorable scents for the moments that become part of your story.</p>
-            <div className="about-note-pair">
-              <div><span className="about-note-icon about-note-warm"><Sparkles size={17} /></span><span><b>WARM &amp; GOLDEN</b><small>Amber · Woods · Soft spice</small></span></div>
-              <div><span className="about-note-icon about-note-cool"><Droplets size={17} /></span><span><b>FRESH &amp; AQUATIC</b><small>Citrus · Ocean air · Clean musk</small></span></div>
+      {/* Signature Duo Feature */}
+      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
+        <div className="grid gap-6 md:grid-cols-2">
+          <div className="group relative overflow-hidden rounded-2xl border border-[#C8A24A]/25 bg-[#141418] p-6 sm:p-8">
+            <div className="flex flex-col-reverse items-center gap-6 sm:flex-row">
+              <div className="flex-1 text-center sm:text-left">
+                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#C8A24A]">Warm Amber · Gold</p>
+                <h2 className="mt-2 font-serif-luxury text-3xl font-semibold text-[#F7F4EE]">Vilora</h2>
+                <p className="mt-2 text-sm text-[#A8A29A]">Rich golden amber, soft woods, and warm elegance crafted for evenings that linger.</p>
+                <Link to="/shop?q=vilora" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#DFBC68] hover:underline">
+                  Explore Vilora <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+              <img
+                src="/images/vilora.png"
+                alt="Vilora perfume"
+                loading="lazy"
+                decoding="async"
+                className="h-44 w-44 shrink-0 rounded-xl object-cover shadow-lg transition duration-300 group-hover:scale-105"
+              />
             </div>
-            <Link className="button button-outline" to="/shop">Explore your signature <ArrowRight size={15} /></Link>
-          </motion.div>
-        </div>
-      </motion.section>
+          </div>
 
-      {!admin && <section className="home-contact-strip">
-        <div className="container home-contact-inner"><div><p className="eyebrow">A PERSONAL TOUCH, ALWAYS</p><h2>Need a little <em>guidance?</em></h2></div><Link className="button button-gold shimmer-button" to="/contact">Talk to Kafila <ArrowRight size={15} /></Link></div>
-      </section>}
-    </>
+          <div className="group relative overflow-hidden rounded-2xl border border-[#28A9E0]/25 bg-[#141418] p-6 sm:p-8">
+            <div className="flex flex-col-reverse items-center gap-6 sm:flex-row">
+              <div className="flex-1 text-center sm:text-left">
+                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#28A9E0]">Crisp Aquatic · Fresh</p>
+                <h2 className="mt-2 font-serif-luxury text-3xl font-semibold text-[#F7F4EE]">Vincent</h2>
+                <p className="mt-2 text-sm text-[#A8A29A]">Clean citrus, cool ocean air, and effortless musk designed for everyday freshness.</p>
+                <Link to="/shop?q=vincent" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-[#28A9E0] hover:underline">
+                  Explore Vincent <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+              <img
+                src="/images/vincent.png"
+                alt="Vincent perfume"
+                loading="lazy"
+                decoding="async"
+                className="h-44 w-44 shrink-0 rounded-xl object-cover shadow-lg transition duration-300 group-hover:scale-105"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Live Collection */}
+      <section id="collection" className="mx-auto max-w-7xl px-4 pb-12 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">Live Collection</p>
+            <h2 className="mt-1 font-serif-luxury text-3xl font-semibold text-[#F7F4EE]">Shop Our Perfumes</h2>
+          </div>
+          <label className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A8A29A]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search perfumes…"
+              className="luxury-input pl-9"
+              aria-label="Search perfumes"
+            />
+          </label>
+        </div>
+
+        {loading && <Loader label="Loading collection…" />}
+        {error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+            Could not load products: {error}
+          </div>
+        )}
+
+        {!loading && !error && filtered.length > 0 && (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {filtered.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                rating={ratingsMap.get(product.id) || { avg: 0, count: 0 }}
+              />
+            ))}
+          </div>
+        )}
+
+        {!loading && !error && filtered.length === 0 && (
+          <div className="gold-card p-12 text-center">
+            <p className="font-serif-luxury text-xl text-[#F7F4EE]">
+              {search ? "No matching perfumes found" : "New fragrances arriving soon"}
+            </p>
+            <p className="mt-2 text-sm text-[#A8A29A]">
+              {search ? "Try another keyword or browse the full shop." : "Check back shortly as our owner adds products to the live collection."}
+            </p>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
-
-const riseIn = {
-  hidden: { opacity: 0, y: 22 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.65, ease: [0.2, 0.7, 0.25, 1] } },
-};
-
-const staggerIn = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.12 } },
-};

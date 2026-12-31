@@ -1,89 +1,124 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
-import { ArrowRight, Search, SlidersHorizontal } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Search } from "lucide-react";
 import ProductCard from "../../components/store/ProductCard";
 import Loader from "../../components/common/Loader";
-import { subscribeProducts } from "../../services/productService";
-import { hasFirebaseConfig } from "../../config/env";
-import { formatCurrency } from "../../lib/format";
+import { computeProductRatings, subscribeAllReviews, subscribeProducts } from "../../lib/storefrontData";
 
 export default function Shop() {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(hasFirebaseConfig);
-  const [error, setError] = useState(hasFirebaseConfig ? "" : "Firebase is not configured. Add the required VITE_FIREBASE_* values.");
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get("q") || "");
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [sort, setSort] = useState("featured");
+  const [products, setProducts] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!hasFirebaseConfig) return undefined;
-    return subscribeProducts((nextProducts) => {
-      setProducts(nextProducts);
-      setLoading(false);
-    }, (subscriptionError) => {
-      setError(subscriptionError.message);
-      setLoading(false);
-    });
+    const stopProducts = subscribeProducts(
+      (items) => {
+        setProducts(items.filter((item) => !item.archived));
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message);
+        setLoading(false);
+      },
+    );
+    const stopReviews = subscribeAllReviews(setReviews, () => {});
+    return () => {
+      stopProducts();
+      stopReviews();
+    };
   }, []);
 
-  const categories = useMemo(() => [...new Set(products.map((product) => product.category).filter(Boolean))], [products]);
+  const ratingsMap = useMemo(() => computeProductRatings(reviews), [reviews]);
 
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    let result = products.filter((product) => {
-      const matchesText = !query || [product.name, product.brand, product.category, product.sku, product.description]
-        .some((value) => String(value || "").toLowerCase().includes(query));
-      const matchesCategory = category === "all" || product.category === category;
-      return matchesText && matchesCategory && (!inStockOnly || product.inStock);
+    const q = search.trim().toLowerCase();
+    return products.filter((item) => {
+      const matchesQuery =
+        !q ||
+        String(item.name || "").toLowerCase().includes(q) ||
+        String(item.description || "").toLowerCase().includes(q);
+      const matchesStock = !inStockOnly || Number(item.stockQty || 0) > 0;
+      return matchesQuery && matchesStock;
     });
-    if (sort === "price-asc") result = [...result].sort((a, b) => a.price - b.price);
-    if (sort === "price-desc") result = [...result].sort((a, b) => b.price - a.price);
-    return result;
-  }, [products, search, category, inStockOnly, sort]);
+  }, [products, search, inStockOnly]);
 
-  function clearFilters() {
-    setSearch("");
-    setCategory("all");
-    setInStockOnly(false);
-    setSort("featured");
+  function handleSearchChange(value) {
+    setSearch(value);
+    const next = new URLSearchParams(searchParams);
+    if (value.trim()) next.set("q", value);
+    else next.delete("q");
+    setSearchParams(next, { replace: true });
   }
 
   return (
-    <main className="page-main">
-      <section className="page-hero"><div className="container"><p className="eyebrow">THE KAFILA COLLECTION</p><h1>Find your <em>signature.</em></h1><p>Explore live products with search, filters, and sorting.</p></div></section>
-      <section className="container section shop-section">
-        <div className="shop-toolbar">
-          <label className="search-field"><Search size={16} /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search products, brands, categories, SKU..." aria-label="Search products" /></label>
-          <div className="filter-controls">
-            <select value={category} onChange={(event) => setCategory(event.target.value)} aria-label="Filter by category">
-              <option value="all">All categories</option>
-              {categories.map((value) => <option value={value} key={value}>{value}</option>)}
-            </select>
-            <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort products">
-              <option value="featured">Featured / Newest</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="price-desc">Price: High to Low</option>
-            </select>
-            <label className="stock-filter"><input type="checkbox" checked={inStockOnly} onChange={(event) => setInStockOnly(event.target.checked)} /> In Stock Only</label>
-          </div>
+    <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      <div className="mb-8 flex flex-col justify-between gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C8A24A]">Kafila Collection</p>
+          <h1 className="mt-1 font-serif-luxury text-4xl font-semibold text-[#F7F4EE]">Shop Perfumes</h1>
+          <p className="mt-1 text-sm text-[#A8A29A]">{filtered.length} {filtered.length === 1 ? "fragrance" : "fragrances"} available</p>
         </div>
-        <div className="results-label"><span>{loading ? "Loading products..." : `${filtered.length} ${filtered.length === 1 ? "product" : "products"}`}</span></div>
-        {loading && <Loader label="Loading the collection" />}
-        {error && <p className="inline-notice" role="alert">Unable to load products from the store: {error}</p>}
-        {!loading && !error && filtered.length > 0 && (
-          <motion.div className="product-grid" initial="hidden" animate="visible" variants={{ hidden: {}, visible: { transition: { staggerChildren: .08 } } }}>
-            {filtered.map((product, index) => <ProductCard key={product.id} product={product} index={index} />)}
-          </motion.div>
-        )}
-        {!loading && !error && filtered.length === 0 && products.length > 0 && (
-          <div className="empty-collection"><h3>No matching products.</h3><p>Try a different search or clear your filters.</p><button className="button button-outline" onClick={clearFilters}>Clear filters</button></div>
-        )}
-        {!loading && !error && products.length === 0 && (
-          <div className="empty-collection"><h3>No products available.</h3><p>Check back soon.</p></div>
-        )}
-      </section>
-    </main>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A8A29A]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              placeholder="Search name or notes…"
+              className="luxury-input pl-9"
+              aria-label="Search fragrances"
+            />
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-[#141418] px-3 py-2.5 text-xs font-medium text-[#F7F4EE]">
+            <input
+              type="checkbox"
+              checked={inStockOnly}
+              onChange={(event) => setInStockOnly(event.target.checked)}
+              className="accent-[#C8A24A]"
+            />
+            In stock only
+          </label>
+        </div>
+      </div>
+
+      {loading && <Loader label="Loading perfumes…" />}
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+          Could not load products: {error}
+        </div>
+      )}
+
+      {!loading && !error && filtered.length > 0 && (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {filtered.map((product) => (
+            <ProductCard
+              key={product.id}
+              product={product}
+              rating={ratingsMap.get(product.id) || { avg: 0, count: 0 }}
+            />
+          ))}
+        </div>
+      )}
+
+      {!loading && !error && filtered.length === 0 && (
+        <div className="gold-card p-12 text-center">
+          <p className="font-serif-luxury text-xl text-[#F7F4EE]">No matching fragrances</p>
+          <p className="mt-2 text-sm text-[#A8A29A]">Clear your search or filters to view all perfumes.</p>
+          <button
+            type="button"
+            onClick={() => { handleSearchChange(""); setInStockOnly(false); }}
+            className="btn-outline-luxury mt-4"
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

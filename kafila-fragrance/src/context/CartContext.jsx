@@ -1,5 +1,4 @@
 import { createContext, useContext, useState } from "react";
-import { getProductPricing } from "../utils/pricing";
 
 const CartContext = createContext(null);
 
@@ -22,35 +21,36 @@ export function CartProvider({ children }) {
 
   function addToCart(product, quantity = 1) {
     if (!product?.id) return false;
-    const availableQty = Math.max(0, Number(product.availableQty ?? (product.inStock ? 99 : 0)));
-    if (availableQty <= 0) return false;
+    const stockQty = Math.max(0, Number(product.stockQty ?? 0));
+    if (stockQty <= 0) return false;
     const existing = items.find((item) => item.id === product.id);
-    const currentQty = existing ? existing.quantity : 0;
-    const nextQty = Math.min(availableQty, currentQty + Math.max(1, quantity));
-    if (nextQty === currentQty) return false;
-    const cartItem = {
+    const currentQty = existing ? Number(existing.quantity) || 0 : 0;
+    const nextQty = Math.min(stockQty, currentQty + Math.max(1, Math.floor(Number(quantity) || 1)));
+    const entry = {
       id: product.id,
       name: product.name,
-      size: product.sizeMl ? `${product.sizeMl} ml` : product.size || "",
-      price: Number(product.price || 0),
-      unitPrice: Number(product.price || 0),
+      price: Math.max(0, Number(product.price) || 0),
       imageUrl: product.imageUrl || "",
-      availableQty,
+      stockQty,
       quantity: nextQty,
     };
-    commit(existing ? items.map((item) => item.id === product.id ? { ...item, ...cartItem } : item) : [...items, cartItem]);
+    commit(
+      existing
+        ? items.map((item) => (item.id === product.id ? entry : item))
+        : [...items, entry],
+    );
     return true;
   }
 
   function updateQuantity(id, quantity) {
-    const item = items.find((entry) => entry.id === id);
-    if (!item) return;
-    const availableQty = Math.max(1, Number(item.availableQty || 99));
+    const target = items.find((item) => item.id === id);
+    if (!target) return;
     if (quantity <= 0) {
-      commit(items.filter((entry) => entry.id !== id));
+      commit(items.filter((item) => item.id !== id));
       return;
     }
-    commit(items.map((entry) => entry.id === id ? { ...entry, quantity: Math.min(availableQty, quantity) } : entry));
+    const maxQty = Math.max(1, Number(target.stockQty || 99));
+    commit(items.map((item) => (item.id === id ? { ...item, quantity: Math.min(maxQty, quantity) } : item)));
   }
 
   function removeFromCart(id) {
@@ -61,17 +61,14 @@ export function CartProvider({ children }) {
     commit([]);
   }
 
-  const value = {
-    items,
-    count: items.reduce((total, item) => total + item.quantity, 0),
-    subtotal: items.reduce((total, item) => total + (Number(item.unitPrice ?? item.price) || 0) * item.quantity, 0),
-    addToCart,
-    updateQuantity,
-    removeFromCart,
-    clearCart,
-  };
+  const count = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const subtotal = items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
 
-  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+  return (
+    <CartContext.Provider value={{ items, count, subtotal, addToCart, updateQuantity, removeFromCart, clearCart }}>
+      {children}
+    </CartContext.Provider>
+  );
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
